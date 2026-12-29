@@ -39,6 +39,9 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     /// The blurred wallpaper, for live glass that has nothing else behind it. See `Glass::calm`.
     pub still: Option<CompositionBrush>,
+    /// HostBackdrop may yield opaque black when Explorer is absent.
+    pub limited_host: bool,
+    pub frame: Option<CompositionBrush>,
     /// How far the blur under glass that lies on other glass goes.
     blur: f32,
     /// One for each `Cast`: the picture, how far it reaches and how much is around its middle.
@@ -78,7 +81,7 @@ impl GlassStyle {
             // Ready before the first menu.
             gfx.effect(true, blur, h!("below"))?;
         }
-        Ok(GlassStyle { backdrop, still: None, blur, shadows })
+        Ok(GlassStyle { backdrop, still: None, limited_host: false, frame: None, blur, shadows })
     }
 }
 
@@ -123,6 +126,7 @@ pub struct Glass {
     tint: SpriteVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
+    edge: ShapeVisual,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
     /// Not clipped; its origin is the overlay's origin too.
@@ -140,6 +144,8 @@ pub struct Glass {
     /// Lies over the live backdrop while the glass is calm.
     still: SpriteVisual,
     calm: Cell<bool>,
+    limited_host: Cell<bool>,
+    native: Cell<bool>,
     /// Around open live glass: see `wake`.
     halo: SpriteVisual,
     awake: Cell<bool>,
@@ -174,7 +180,7 @@ impl Glass {
         let pos2 = expr(&HSTRING::from(POS))?;
         let pos3 = expr(&HSTRING::from("Vector3(g.px - g.w * g.ax, g.py - g.h * g.ay, 0)"))?;
         let size = expr(h!("Vector2(g.w, g.h)"))?;
-        let radius = expr(h!("Vector2(Min(g.r, g.h / 2), Min(g.r, g.h / 2))"))?;
+        let radius = expr(h!("Vector2(Min(g.r, Min(g.w, g.h) / 2), Min(g.r, Min(g.w, g.h) / 2))"))?;
 
         let geo = c.CreateRoundedRectangleGeometry()?;
         geo.StartAnimation(h!("Offset"), &pos2)?;
@@ -204,10 +210,23 @@ impl Glass {
         let line = c.CreateRoundedRectangleGeometry()?;
         line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
         line.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
-        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) - 0.5, Min(g.r, g.h / 2) - 0.5)"))?)?;
+        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, Min(g.w, g.h) / 2) - 0.5, 0), Max(Min(g.r, Min(g.w, g.h) / 2) - 0.5, 0))"))?)?;
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
+        // Cover the binary HRGN boundary below the tint, clipped by the same
+        // antialiased geometry as the opening frame. Leave the centre live.
+        let edge = c.CreateShapeVisual()?;
+        edge.SetSize(rim.Size()?)?;
+        let outline = c.CreateRoundedRectangleGeometry()?;
+        outline.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax + 0.5, g.py - g.h * g.ay + 0.5)"))?)?;
+        outline.StartAnimation(h!("Size"), &expr(h!("Vector2(Max(g.w - 1, 0), Max(g.h - 1, 0))"))?)?;
+        outline.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Max(Min(g.r, Min(g.w, g.h) / 2) - 0.5, 0), Max(Min(g.r, Min(g.w, g.h) / 2) - 0.5, 0))"))?)?;
+        let band = c.CreateSpriteShapeWithGeometry(&outline)?;
+        band.SetStrokeThickness(3.25)?;
+        edge.Shapes()?.Append(&band)?;
+        edge.SetIsVisible(false)?;
+        body.Children()?.InsertBelow(&edge, &tint)?;
 
         let kids = root.Children()?;
         let halo = c.CreateSpriteVisual()?;
@@ -227,6 +246,7 @@ impl Glass {
             tint,
             shadow,
             rim,
+            edge,
             content,
             above,
             anchor: Cell::new((0.0, 0.0)),
@@ -239,6 +259,8 @@ impl Glass {
             frost: RefCell::new(None),
             still,
             calm: Cell::new(false),
+            limited_host: Cell::new(false),
+            native: Cell::new(false),
             halo,
             awake: Cell::new(false),
             live: Cell::new(false),
@@ -271,6 +293,31 @@ impl Glass {
     pub fn recolours(&self, p: &Palette) -> bool {
         self.colours.get().is_some_and(|c| c != Self::colours_of(p))
     }
+    /// Update the existing gradients without replacing the live backdrop,
+    /// its blur effect, or the surfaces that display the window.
+    pub fn retint(&self, p: &Palette, time: Duration) -> Result<()> {
+        let to = Self::colours_of(p);
+        if self.colours.get() == Some(to) { return Ok(()); }
+        let tint: CompositionLinearGradientBrush = self.tint.Brush()?.cast()?;
+        let rim: CompositionLinearGradientBrush = self.rim.Shapes()?.GetAt(0)?
+            .cast::<CompositionSpriteShape>()?.StrokeBrush()?.cast()?;
+        let stops = [tint.ColorStops()?, rim.ColorStops()?];
+        for (i, colour) in to.into_iter().enumerate() {
+            let stop = stops[i / 2].GetAt((i % 2) as u32)?;
+            if time.is_zero() {
+                stop.StopAnimation(h!("Color"))?;
+                stop.SetColor(ui_color(colour))?;
+            } else {
+                let animation = self.gfx.compositor.CreateColorKeyFrameAnimation()?;
+                animation.InsertKeyFrame(1.0, ui_color(colour))?;
+                animation.SetDuration(span(time))?;
+                stop.StartAnimation(h!("Color"), &animation)?;
+            }
+        }
+        self.colours.set(Some(to));
+        Ok(())
+    }
+
     /// It takes `time` to get from the colours it has to the new ones.
     pub fn style(&self, s: &GlassStyle, p: &Palette, time: Duration) -> Result<()> {
         let to = Self::colours_of(p);
@@ -290,17 +337,32 @@ impl Glass {
         let c = &self.gfx.compositor;
         match &s.backdrop {
             Backdrop::Live => {
-                if let Ok(behind) = c.CreateHostBackdropBrush() {
+                if let Some(frame) = &s.frame {
+                    // DWM applies no extra saturation to the live underlay.
+                    self.backdrop.SetBrush(frame)?;
+                    // Some compositors reject surface brushes on shape strokes.
+                    // An optional edge must never prevent a bar from being built.
+                    let _ = self.edge.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(frame);
+                    self.backdrop.SetIsVisible(true)?;
+                } else if let Ok(behind) = c.CreateHostBackdropBrush() {
                     // Raw blur washes colours out; put some life back.
                     let brush = self.gfx.effect(false, if p.dark { 1.55 } else { 1.35 }, h!("behind"))?;
                     brush.SetSourceParameter(h!("behind"), &behind)?;
                     self.backdrop.SetBrush(&brush)?;
+                    self.backdrop.SetIsVisible(true)?;
                 } else {
                     self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
+                    self.backdrop.SetIsVisible(true)?;
                 }
             }
-            Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
-            Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
+            Backdrop::Wallpaper(b) => {
+                self.backdrop.SetBrush(b)?;
+                self.backdrop.SetIsVisible(true)?;
+            }
+            Backdrop::Solid => {
+                self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?;
+                self.backdrop.SetIsVisible(true)?;
+            }
         }
         if let Some(f) = &*self.frost.borrow() {
             let live = matches!(s.backdrop, Backdrop::Live);
@@ -312,6 +374,10 @@ impl Glass {
             f.SetIsVisible(live)?;
         }
         self.live.set(matches!(s.backdrop, Backdrop::Live));
+        self.limited_host.set(self.live.get() && s.limited_host && s.frame.is_none());
+        if s.frame.is_none() { self.native.set(false); self.edge.SetIsVisible(false)?; self.panel_rim(true); }
+        if !self.native.get() { self.backdrop.SetOpacity(self.host_alpha())?; }
+        self.still.SetOpacity(self.wall_alpha())?;
         match s.still.as_ref().filter(|_| self.live.get()) {
             Some(wall) => {
                 let brush = self.gfx.effect(false, if p.dark { 1.55 } else { 1.35 }, h!("wall"))?;
@@ -324,7 +390,7 @@ impl Glass {
         }
         // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
-        if let Backdrop::Wallpaper(_) = s.backdrop {
+        if matches!(s.backdrop, Backdrop::Wallpaper(_)) || s.frame.is_some() {
             self.backdrop.StopAnimation(h!("Offset"))?;
             self.backdrop.StopAnimation(h!("Size"))?;
             self.backdrop.SetOffset(Vector3::default())?;
@@ -368,6 +434,7 @@ impl Glass {
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;
+        self.edge.SetSize(s)?;
         self.still.SetSize(s)?;
         self.content.Parent()?.cast::<Visual>()?.SetSize(s)
     }
@@ -444,6 +511,27 @@ impl Glass {
     pub fn left(&self, now: Instant) -> Duration {
         self.values.borrow().iter().map(|v| v.left(now, 1.0)).max().unwrap_or_default()
     }
+    pub fn panel_rim(&self, visible: bool) {
+        // The nine-grid shadow overlaps the panel by several pixels. An opaque
+        // opening frame used to cover that band, but the live underlay cannot.
+        if self.rim.IsVisible().ok() != Some(visible) {
+            let _ = self.rim.SetIsVisible(visible);
+            let _ = self.shadow.SetIsVisible(visible);
+        }
+    }
+    pub fn native_underlay(&self, on: bool) {
+        if self.native.replace(on) == on { return; }
+        let _ = self.edge.SetIsVisible(on);
+        let _ = self.backdrop.StopAnimation(h!("Opacity"));
+        let _ = self.backdrop.SetOpacity(if on { 0.0 } else { self.host_alpha() });
+    }
+
+    pub fn live_in(&self, from: (f32, f32), time: Duration) -> Result<()> {
+        self.show()?;
+        self.root.SetCenterPoint(Vector3 { X: from.0, Y: from.1, Z: 0.0 })?;
+        // The native blur is already in place. Animate content, not the HWND.
+        fade(&self.content, Some(0.0), 1.0, time, Duration::ZERO)
+    }
     pub fn settled(&self, now: Instant) -> bool {
         self.values.borrow().iter().all(|v| v.settled(now))
     }
@@ -470,11 +558,15 @@ impl Glass {
     /// Show the still picture of the wallpaper instead of the live backdrop. Windows repaints only
     /// the part of a window that changed, and blurs that part anew: next to the rest, which it left
     /// alone, it shows as a box of another shade. A still picture has no such seams.
+    fn host_alpha(&self) -> f32 { if self.limited_host.get() { 0.28 } else { 1.0 } }
+    fn wall_alpha(&self) -> f32 {
+        if self.calm.get() { 1.0 } else if self.limited_host.get() { 0.16 } else { 0.0 }
+    }
     pub fn calm(&self, on: bool, time: Duration, delay: Duration) -> Result<()> {
         if self.calm.replace(on) == on {
             return Ok(());
         }
-        fade(&self.still, None, if on { 1.0 } else { 0.0 }, time, delay)
+        fade(&self.still, None, self.wall_alpha(), time, delay)
     }
     /// Have all of a live glass repainted for as long as a part of it changes, for the same reason.
     pub fn renew(&self, time: Duration) -> Result<()> {
@@ -571,13 +663,16 @@ impl Glass {
             return fade(&self.root, from, to, time, wait);
         }
         let f = |v: Visual| fade(&v, from, to, time, wait);
-        for v in [self.shadow.cast()?, self.backdrop.cast()?, self.tint.cast()?, self.content.cast()?, self.rim.cast()?, self.above.cast()?] {
+        for v in [self.shadow.cast()?, self.tint.cast()?, self.content.cast()?, self.rim.cast()?, self.above.cast()?] {
             f(v)?;
         }
         self.frost.borrow().as_ref().map_or(Ok(()), |v| f(v.cast()?))?;
         // The picture of the wallpaper has an opacity of its own.
-        if self.calm.get() {
-            fade(&self.still, from, to, time, wait)?;
+        let a = if self.native.get() { 0.0 } else { self.host_alpha() };
+        fade(&self.backdrop, from.map(|x| x * a), to * a, time, wait)?;
+        let b = self.wall_alpha();
+        if b > 0.0 {
+            fade(&self.still, from.map(|x| x * b), to * b, time, wait)?;
         }
         Ok(())
     }

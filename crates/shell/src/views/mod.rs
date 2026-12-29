@@ -233,6 +233,14 @@ pub fn draw(ui: &mut Ui, w: &What) {
 }
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
+pub fn body_in_view(ui: &mut Ui, w: &What, top: f32, bottom: f32) {
+    if let What::Settings(page) = w {
+        settings::body_in_view(ui, *page, Some((top, bottom)));
+    } else {
+        body(ui, w);
+    }
+}
+
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home => home::body(ui),

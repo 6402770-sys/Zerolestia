@@ -121,6 +121,8 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    WorkAreaGap,
+    EdgeGap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,7 +228,11 @@ pub enum Act {
     Town(Town),
     Set(Change),
     Autostart(bool),
+    /// Be the shell of Windows from the next sign-in on, or not any more.
+    Permanent(bool),
+    PermanentLater,
     /// Archives open in the built-in file manager, or in the program Windows has for them.
+    HoldPreview(bool),
     OwnZip(bool),
     /// Ends what runs in the background for nothing.
     Clean,
@@ -375,6 +381,7 @@ pub struct State {
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
+    pub brightness_hint: Option<f32>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
@@ -410,13 +417,41 @@ pub struct State {
     /// The main one of the screens with a bar.
     pub main: isize,
     pub autostart: bool,
+    pub permanent: Permanent,
     pub own_zip: bool,
     /// Cleaning up (`None`), or the memory that gave.
     pub freed: Option<Option<u64>>,
     pub update: crate::update::Stage,
 }
 
+/// Smooth Desktop instead of Explorer, for good.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Permanent {
+    /// Set up in Windows.
+    pub on: bool,
+    /// So it is in this session. That follows with the next sign-in.
+    pub active: bool,
+    /// Windows is asking for permission, or it is being done.
+    pub busy: bool,
+    /// The question to sign out has been put off.
+    pub later: bool,
+}
+impl Permanent {
+    /// What makes no sense without Explorer is not shown: to quit, to start with Windows, and to take its place in parts.
+    pub fn fixed(self) -> bool {
+        self.on || self.active
+    }
+    pub fn asks(self) -> bool {
+        self.on != self.active && !self.busy && !self.later
+    }
+}
+
 impl State {
+    /// The settings as they count: without Explorer there is nobody else for its work.
+    pub fn general(&self) -> smooth_core::config::General {
+        let g = self.cfg.general.clone();
+        if self.permanent.active { smooth_core::config::General { replace_taskbar: true, own_files: true, own_tasks: true, own_desktop: false, ..g } } else { g }
+    }
     /// What to call the user: the name from the settings, else the one Windows knows.
     pub fn name(&self) -> &str {
         Some(self.cfg.general.name.trim()).filter(|n| !n.is_empty()).unwrap_or(&self.user)
@@ -469,6 +504,7 @@ impl State {
             toast: None,
             code: None,
             shot: None,
+            brightness_hint: None,
             volume_until: None,
             tray: vec![],
             weather: None,
@@ -498,6 +534,7 @@ impl State {
             monitor: 0,
             main: 0,
             autostart: false,
+            permanent: Permanent::default(),
             own_zip: true,
             freed: None,
             update: Default::default(),

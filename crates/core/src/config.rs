@@ -142,6 +142,7 @@ pub struct General {
     #[serde(alias = "own_apps")]
     pub own_files: bool,
     /// Ctrl+Shift+Esc and Ctrl+Alt+Del open the task manager in here.
+    pub smooth_snip: Option<bool>,
     pub own_tasks: bool,
     /// A right click on the desktop opens the menu in here, and Ctrl+V there copies with us.
     pub own_desktop: bool,
@@ -166,6 +167,7 @@ pub struct Look {
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
+    pub genie: bool,
     pub marquee: bool,
     pub album_colour: bool,
 }
@@ -183,6 +185,8 @@ pub struct Bar {
     pub hide: Hide,
     /// Only while the bar never hides.
     pub reserve_space: bool,
+    pub work_area_gap: u8,
+    pub edge_gap: u8,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
     pub magnify: bool,
@@ -196,6 +200,7 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    pub all_tray_icons: bool,
 }
 
 impl Bar {
@@ -215,6 +220,7 @@ impl Bar {
 impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
+    pub const GAP_MAX: u8 = 32;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -286,6 +292,7 @@ impl Default for General {
             media_keys: true,
             clips_key: true,
             own_files: true,
+            smooth_snip: None,
             own_tasks: true,
             own_desktop: true,
             find_key: true,
@@ -306,6 +313,7 @@ impl Default for Look {
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
+            genie: false,
             marquee: true,
             album_colour: true,
         }
@@ -322,6 +330,8 @@ impl Default for Bar {
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
+            work_area_gap: 8,
+            edge_gap: 8,
             icon_size: 26.0,
             magnify: true,
             middle_click_closes: false,
@@ -332,6 +342,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            all_tray_icons: false,
         }
     }
 }
@@ -421,6 +432,8 @@ impl Config {
             }
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
+        self.bar.work_area_gap = self.bar.work_area_gap.min(Bar::GAP_MAX);
+        self.bar.edge_gap = self.bar.edge_gap.min(Bar::GAP_MAX);
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -466,6 +479,15 @@ mod tests {
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn bar_gaps_are_independent_and_old_settings_keep_the_edge_default() {
+        let old = Config::parse("[bar]\nwork_area_gap = 19");
+        assert_eq!((old.bar.edge_gap, old.bar.work_area_gap), (8, 19));
+        let changed = Config::parse("[bar]\nedge_gap = 24\nwork_area_gap = 0");
+        assert_eq!((changed.bar.edge_gap, changed.bar.work_area_gap), (24, 0));
+        assert_eq!(Config::parse("[bar]\nedge_gap = 240").bar.edge_gap, Bar::GAP_MAX);
     }
 
     #[test]

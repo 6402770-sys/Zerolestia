@@ -1,5 +1,17 @@
 # Changes
 
+## 1.0.1
+
+- Smoother live glass panels, improved fullscreen handling, configurable tray icons and bar spacing.
+- Drag files over an app to bring it forward, or over empty bar space to reveal that monitor's desktop.
+- Optional screenshot tool and scrollable HTML and PDF previews, with EXR and HDR image support.
+- Type to filter the current folder. Downloads now shows folders first by default.
+- Wallpaper changes refresh the bar and accent colours (thanks to @r1verie, #9).
+
+- Permanent mode: Windows starts Smooth Desktop instead of Explorer, with a desktop of its own and several ways back.
+- The look into a file with the space bar opens at once, also for large pictures, films and music. Nothing in it waits for the disk or the player any more.
+- The desktop that this program can show wakes the processor less often, and finds its wallpaper by itself.
+
 ## 1.0.0
 
 The first version of Smooth Desktop. It starts from Smooth 0.6.0 and the explorer and task manager of WinRust, and makes one program of them.

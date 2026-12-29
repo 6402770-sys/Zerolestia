@@ -1,3 +1,5 @@
+This is an independent project, not affiliated with Smooth or WinRust.
+
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="Smooth Desktop: the glass of the bar takes the colours of four wallpapers"></p>
 <h1 align="center">Smooth Desktop</h1>
 <p align="center">A calm, fast desktop for Windows 11: a floating glass bar, Start, quick search, a file explorer and a task manager.<br>One file. Everything is undone the moment you quit.</p>
@@ -154,6 +156,23 @@ Replacing a part of the system is only acceptable if it can never leave you with
 
 To remove it for good, switch off *Start with Windows* if you had it on, quit, and delete the file. If you used `--install`, use *Installed apps* in Windows or
 `--uninstall`. Settings and lists live in `%LOCALAPPDATA%\Smooth Desktop` and stay unless you delete them.
+
+## Permanent mode
+
+*Settings → General → Permanent mode* makes Smooth Desktop the shell of Windows. From the next sign-in on, `explorer.exe` and `taskmgr.exe` are not started at all, not even when
+another program asks for them: `explorer.exe /select,…` opens the built-in explorer with the file selected. The desktop is drawn by Smooth Desktop then, and looks and behaves like that of Windows,
+with its own menus.
+
+It is done in the registry only, with one question for permission. The file that Windows starts is a copy in `C:\Program Files\Smooth`, which only an administrator can change.
+There are several ways back, and each undoes everything in the same order before Explorer starts:
+
+- the same switch;
+- hold **left Shift + left Ctrl** while signing in;
+- `C:\Program Files\Smooth\rollback.bat`, from any command prompt;
+- by itself, when the bar crashes, does not come up within a minute, or its file is gone or blocked.
+
+Virtual desktops and Win+Tab are a part of Explorer and are missing in this mode. Settings and Store apps need `ShellAppRuntime.exe`, which newer versions of Windows 11 bring along.
+If you use a virus scanner that is strict with unsigned programs, allow `C:\Program Files\Smooth` first.
 
 ## What it costs
 
