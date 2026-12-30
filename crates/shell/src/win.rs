@@ -128,7 +128,7 @@ pub fn text_cursor(on: bool) {
 }
 
 fn key_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("SmoothShellKey")) }
+    unsafe { RegisterWindowMessageW(w!("ZerolestiaShellKey")) }
 }
 /// The helper that hears keys over programs that run as administrator. Ends with the shell.
 pub fn keys_above() {
@@ -146,7 +146,7 @@ pub fn press(host: HWND, key: smooth_platform::keys::Key) -> bool {
     unsafe { PostMessageW(Some(host), key_message(), WPARAM(a), LPARAM(b)) }.is_ok()
 }
 fn call_message() -> u32 {
-    unsafe { RegisterWindowMessageW(w!("SmoothShellCall")) }
+    unsafe { RegisterWindowMessageW(w!("ZerolestiaShellCall")) }
 }
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -317,10 +317,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
-pub const CLASS: PCWSTR = w!("SmoothShell");
-const HOST: PCWSTR = w!("SmoothShellHost");
+pub const CLASS: PCWSTR = w!("ZerolestiaShell");
+const HOST: PCWSTR = w!("ZerolestiaShellHost");
 
-const FROST: PCWSTR = w!("SmoothPanelFrost");
+const FROST: PCWSTR = w!("ZerolestiaPanelFrost");
 pub struct Frost(pub isize, std::cell::Cell<[i32; 3]>);
 
 // Test pixel centres against the same circular arc as the composition mask.
@@ -631,7 +631,7 @@ pub fn up() -> bool {
 pub fn ready(host: isize) {
     let _ = unsafe { SetPropW(hwnd(host), READY, Some(HANDLE(1 as _))) };
 }
-const READY: PCWSTR = w!("SmoothReady");
+const READY: PCWSTR = w!("ZerolestiaReady");
 
 /// Send a request to the instance that is already running.
 pub fn there() -> bool {

@@ -151,7 +151,7 @@ impl Action {
 pub(crate) struct EditLock(HANDLE);
 
 impl EditLock {
-    pub(crate) fn acquire() -> io::Result<Self> { Self::named(r"Local\WinRust.RustExplorer.QuickAccessEdit") }
+    pub(crate) fn acquire() -> io::Result<Self> { Self::named(r"Local\Zerolestia-WinRust.RustExplorer.QuickAccessEdit") }
 
     pub(crate) fn named(name: &str) -> io::Result<Self> {
         let name = crate::w(name);

@@ -14,8 +14,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub const FLAG: &str = "--taskmgr";
 const OPTIONS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
 const PROGRAM: &str = "taskmgr.exe";
-const WISH: windows::core::PCWSTR = w!("SmoothTasks");
-const CHANGED: windows::core::PCWSTR = w!(r"Local\SmoothTasksChanged");
+const WISH: windows::core::PCWSTR = w!("ZerolestiaTasks");
+const CHANGED: windows::core::PCWSTR = w!(r"Local\ZerolestiaTasksChanged");
 
 /// The bar says whether it wants this. The helper listens.
 pub fn wish(host: isize, on: bool) {
@@ -44,7 +44,7 @@ fn ours(line: &str) -> bool {
 }
 /// In permanent mode the place is taken for good (`permanent.rs`), and not by the helper.
 fn fixed(line: &str) -> bool {
-    line.to_lowercase().contains(r"\smooth-shell.exe")
+    line.to_lowercase().contains(r"\zero-shell.exe")
 }
 fn take() {
     let set = util::reg_text(HKEY_LOCAL_MACHINE, &key(), "Debugger");
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn only_our_own_is_taken_back() {
         assert!(ours(&line().unwrap()) && !fixed(&line().unwrap()));
-        assert!(fixed(r#""C:\Program Files\Smooth\smooth-shell.exe" --taskmgr"#));
+        assert!(fixed(r#""C:\Program Files\Zerolestia\zero-shell.exe" --taskmgr"#));
         assert!(!ours(r#""C:\Tools\procexp64.exe""#));
         assert!(!ours(r#""C:\Tools\other.exe" --taskmgr /x"#));
     }

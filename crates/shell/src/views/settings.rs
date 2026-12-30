@@ -230,7 +230,7 @@ fn rows(l: &mut List, p: Page) {
             if p.asks() {
                 l.section(tr("One more step"));
                 l.note(if p.on {
-                    tr("Smooth Desktop takes over at your next sign-in.")
+                    tr("Zerolestia takes over at your next sign-in.")
                 } else {
                     tr("Permanent mode is off. Windows Explorer comes back with the next sign-in.")
                 });
@@ -257,7 +257,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Replace Start"), "", cfg.general.win_key, |c| c.general.win_key ^= true);
             if !cfg.general.replace_taskbar {
-                l.note(tr("The bar is off. To get back here, start Smooth Desktop once more."));
+                l.note(tr("The bar is off. To get back here, start Zerolestia once more."));
             }
             l.toggle(tr("Replace File Explorer"), tr("Folders and Win+E open the built-in file manager"), cfg.general.own_files, |c| c.general.own_files ^= true);
             }
@@ -290,7 +290,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
-            l.toggle(tr("Genie effect"), tr("Animate active windows closed or minimised from Smooth Desktop"), cfg.look.genie, |c| c.look.genie ^= true);
+            l.toggle(tr("Genie effect"), tr("Animate active windows closed or minimised from Zerolestia"), cfg.look.genie, |c| c.look.genie ^= true);
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
@@ -503,7 +503,7 @@ fn rows(l: &mut List, p: Page) {
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
-            l.note(tr("Login codes are forgotten when Smooth Desktop closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
+            l.note(tr("Login codes are forgotten when Zerolestia closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));

@@ -173,7 +173,7 @@ unsafe fn run(mut bar: Toolbar) {
         ReleaseDC(null_mut(), screen);
         if ok {
             let hwnd =
-                CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, w!("STATIC"), w!("Smooth Screenshot"), WS_POPUP | 0x100 /* SS_NOTIFY */, x, y, w, h, null_mut(), null_mut(), null_mut(), null());
+                CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, w!("STATIC"), w!("Zerolestia Screenshot"), WS_POPUP | 0x100 /* SS_NOTIFY */, x, y, w, h, null_mut(), null_mut(), null_mut(), null());
             if !hwnd.is_null() {
                 let (left, top, bw, bh) = (bar.left - x, bar.top - y, bar.w, bar.h);
                 let rise = (12. * bar.k).round() as i32;

@@ -334,6 +334,17 @@ impl<'a> Painter<'a> {
             Some(g)
         }
     }
+    /// Lines of these widths and colours along the edge of a shape, one on the other, and the shape itself on top.
+    pub(crate) fn shape(&self, g: &ID2D1Geometry, lines: &[(f32, Color)], fill: Color) {
+        for (width, col) in lines {
+            if let Some(b) = self.brush(*col) {
+                unsafe { self.dc.DrawGeometry(g, &b, *width, None) }
+            }
+        }
+        if let Some(b) = self.brush(fill) {
+            unsafe { self.dc.FillGeometry(g, &b, None) }
+        }
+    }
     /// A filled shape whose corners are made round by a rim of `soft`.
     pub fn polygon(&self, points: &[(f32, f32)], soft: f32, col: Color) {
         let (Some((first, rest)), Some(b)) = (points.split_first(), self.brush(col)) else { return };

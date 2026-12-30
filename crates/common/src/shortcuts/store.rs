@@ -166,7 +166,7 @@ impl Drop for SaveLock {
 }
 
 fn lock_save() -> Result<SaveLock, String> {
-    let name: Vec<u16> = "Local\\WinRust-ShortcutsSave\0".encode_utf16().collect();
+    let name: Vec<u16> = "Local\\Zerolestia-WinRust-ShortcutsSave\0".encode_utf16().collect();
     let h = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
     if h.is_null() {
         return Err("shortcuts save lock: CreateMutexW failed".into());

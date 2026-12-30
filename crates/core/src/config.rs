@@ -302,7 +302,7 @@ impl Default for General {
             settings_key: 0,
             clock: Clock::Auto,
             week_starts_monday: true,
-            updates: true,
+            updates: false,
             welcomed: false,
         }
     }

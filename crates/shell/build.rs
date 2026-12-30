@@ -2,14 +2,14 @@
 fn main() {
     println!("cargo:rerun-if-changed=res");
     let mut r = winresource::WindowsResource::new();
-    r.set_icon("res/smooth-desktop.ico")
-        .set_manifest_file("res/smooth-desktop.manifest")
-        .set("ProductName", "Smooth Desktop")
-        .set("FileDescription", "Smooth Desktop")
-        .set("CompanyName", "Smooth Desktop")
-        .set("OriginalFilename", "smooth-desktop.exe")
-        .set("InternalName", "smooth-desktop")
-        .set("LegalCopyright", "Smooth contributors, GPL-3.0. Files and Task Manager: (c) 2026 Lemxy, MIT or Apache-2.0");
+    r.set_icon("res/zerolestia.ico")
+        .set_manifest_file("res/zerolestia.manifest")
+        .set("ProductName", "Zerolestia")
+        .set("FileDescription", "Zerolestia")
+        .set("CompanyName", "Zerolestia")
+        .set("OriginalFilename", "zerolestia.exe")
+        .set("InternalName", "zerolestia")
+        .set("LegalCopyright", "6402770-sys and Smooth contributors, GPL-3.0. Files and Task Manager: (c) 2026 Lemxy, MIT or Apache-2.0");
     // The windows of the file manager (1) and the task manager (2), one icon for each look: see winrust_common::icons.
     for (part, id) in [("files", 120), ("tasks", 220)] {
         for look in 0..8 {

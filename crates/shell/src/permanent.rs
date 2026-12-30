@@ -32,11 +32,11 @@ const WINLOGON: &str = r"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
 const EVERYONE: &str = r"SYS:Microsoft\Windows NT\CurrentVersion\Winlogon";
 const EACH: &str = r"USR:Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
 /// Ours, in the settings of the user: which program to run, and how things were before.
-const OWN: &str = r"Software\Smooth Desktop\Permanent";
+const OWN: &str = r"Software\Zerolestia\Permanent";
 /// What opens a folder, for this user.
 const FOLDERS: [&str; 3] = ["Directory", "Folder", "Drive"];
-const ROLLBACK: &str = "Smooth Desktop rollback";
-const RESCUE: &str = "Smooth Desktop rescue";
+const ROLLBACK: &str = "Zerolestia rollback";
+const RESCUE: &str = "Zerolestia rescue";
 const INSTALL_LOG: &str = "permanent-install.log";
 
 fn log_install(message: &str) {
@@ -84,10 +84,10 @@ impl Reg {
 
 /// The copy that Windows starts.
 pub fn wrapper() -> PathBuf {
-    install::protected("smooth-shell.exe")
+    install::protected("zero-shell.exe")
 }
 fn named(line: &str) -> bool {
-    line.to_lowercase().contains(r"\smooth-shell.exe")
+    line.to_lowercase().contains(r"\zero-shell.exe")
 }
 /// The program this user runs, as the copy above has to know it.
 pub fn program() -> Option<PathBuf> {
@@ -259,7 +259,7 @@ fn script(sid: &str, exe: &Path) -> String {
         .collect();
     format!(
         "@echo off\r\n\
-         rem Smooth Desktop, permanent mode: this brings Windows Explorer and its Task Manager back.\r\n\
+         rem Zerolestia, permanent mode: this brings Windows Explorer and its Task Manager back.\r\n\
          rem Run it from anywhere, also from a command prompt. It changes the registry only.\r\n\
          setlocal\r\n\
          set \"PATH=%SystemRoot%\\System32;%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\"\r\n\
@@ -290,12 +290,12 @@ fn script(sid: &str, exe: &Path) -> String {
          :explorer\r\n\
          rem 4. Only now\r\n\
          if defined AUTO (\r\n\
-         \x20 shutdown /r /t 8 /c \"Smooth Desktop did not start. Windows restarts with its own desktop.\"\r\n\
+         \x20 shutdown /r /t 8 /c \"Zerolestia did not start. Windows restarts with its own desktop.\"\r\n\
          \x20 exit /b\r\n\
          )\r\n\
-         taskkill /f /im smooth-shell.exe >nul 2>&1\r\n\
+         taskkill /f /im zero-shell.exe >nul 2>&1\r\n\
          taskkill /f /im ShellAppRuntime.exe >nul 2>&1\r\n\
-         taskkill /f /im smooth-desktop.exe >nul 2>&1\r\n\
+         taskkill /f /im zerolestia.exe >nul 2>&1\r\n\
          start \"\" \"%SystemRoot%\\explorer.exe\"\r\n\
          echo Windows Explorer is back. It is best to sign out once.\r\n"
     )
@@ -412,7 +412,7 @@ fn look(exe: &Path, seconds: u32) -> String {
          goto undo\r\n\
          :runs\r\n\
          ping -n {seconds} 127.0.0.1 >nul\r\n\
-         tasklist /nh | findstr /i /b \"smooth-shell.exe explorer.exe\" >nul && exit /b\r\n\
+         tasklist /nh | findstr /i /b \"zero-shell.exe explorer.exe\" >nul && exit /b\r\n\
          rem nobody is signed in any more\r\n\
          tasklist /nh | findstr /i /b \"sihost.exe\" >nul || exit /b\r\n\
          :undo\r\n"
@@ -440,7 +440,7 @@ fn undo(r: &Reg) -> bool {
 pub fn clean() {
     if !taken() {
         let _ = task::remove(ROLLBACK);
-        for f in ["smooth-shell.exe", "smooth-shell.old.exe", "rollback.bat"] {
+        for f in ["zero-shell.exe", "zero-shell.old.exe", "rollback.bat"] {
             let _ = std::fs::remove_file(install::protected(f));
         }
     }
@@ -531,7 +531,7 @@ mod tests {
         }
     }
     fn files() -> (PathBuf, PathBuf) {
-        (r"C:\Program Files\Smooth\smooth-shell.exe".into(), r"C:\Some folder\smooth-desktop.exe".into())
+        (r"C:\Program Files\Zerolestia\zero-shell.exe".into(), r"C:\Some folder\zerolestia.exe".into())
     }
 
     #[test]
@@ -547,11 +547,11 @@ mod tests {
         free(r).unwrap();
         take(r, &w, &p, true).unwrap();
         assert!(left(r));
-        assert_eq!(r.debugger("explorer.exe").as_deref(), Some(r#""C:\Program Files\Smooth\smooth-shell.exe" --intercept-explorer"#));
-        assert_eq!(r.debugger("taskmgr.exe").as_deref(), Some(r#""C:\Program Files\Smooth\smooth-shell.exe" --taskmgr"#));
-        assert_eq!(r.shell().as_deref(), Some(r#""C:\Program Files\Smooth\smooth-shell.exe""#));
+        assert_eq!(r.debugger("explorer.exe").as_deref(), Some(r#""C:\Program Files\Zerolestia\zero-shell.exe" --intercept-explorer"#));
+        assert_eq!(r.debugger("taskmgr.exe").as_deref(), Some(r#""C:\Program Files\Zerolestia\zero-shell.exe" --taskmgr"#));
+        assert_eq!(r.shell().as_deref(), Some(r#""C:\Program Files\Zerolestia\zero-shell.exe""#));
         assert_eq!(util::reg_text(HKEY_CURRENT_USER, &r.shell_of_all(), "Shell").as_deref(), Some("explorer.exe"), "other users keep theirs");
-        assert_eq!(util::reg_text(HKEY_CURRENT_USER, &other, "").as_deref(), Some(r#""C:\Some folder\smooth-desktop.exe" --files "%1""#));
+        assert_eq!(util::reg_text(HKEY_CURRENT_USER, &other, "").as_deref(), Some(r#""C:\Some folder\zerolestia.exe" --files "%1""#));
         // Twice is as good as once: what was there before is not forgotten for it.
         free(r).unwrap();
         take(r, &w, &p, true).unwrap();
@@ -605,7 +605,7 @@ mod tests {
             }
         }
         // Ours from the ordinary mode is no obstacle.
-        util::reg_set_text(HKEY_CURRENT_USER, &r.options("taskmgr.exe"), "Debugger", r#""C:\Program Files\Smooth\smooth-keys.exe" --taskmgr"#).unwrap();
+        util::reg_set_text(HKEY_CURRENT_USER, &r.options("taskmgr.exe"), "Debugger", r#""C:\Program Files\Zerolestia\zero-keys.exe" --taskmgr"#).unwrap();
         free(r).unwrap();
     }
     #[test]
@@ -646,6 +646,6 @@ mod tests {
     #[test]
     fn who_we_are() {
         assert!(user().is_some_and(|s| s.starts_with("S-1-5-")));
-        assert!(!named(r"C:\Program Files\Smooth\smooth-keys.exe") && named(r#""C:\Program Files\Smooth\Smooth-Shell.exe" --x"#));
+        assert!(!named(r"C:\Program Files\Zerolestia\zero-keys.exe") && named(r#""C:\Program Files\Zerolestia\Zero-Shell.exe" --x"#));
     }
 }

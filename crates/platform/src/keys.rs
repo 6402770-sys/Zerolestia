@@ -482,7 +482,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 // Windows keeps the keys typed into a program that runs as administrator from everyone without the same
 // rights. A small helper that has them watches for those moments and passes on what the shell answers.
 
-const NOTE: PCWSTR = w!("SmoothKeys");
+const NOTE: PCWSTR = w!("ZerolestiaKeys");
 fn window(h: isize) -> HWND {
     HWND(h as _)
 }

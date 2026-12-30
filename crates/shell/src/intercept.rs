@@ -84,7 +84,7 @@ pub fn asked() {
         return;
     }
     // Something we open may ask for Explorer in turn. That ends here, or it would never end.
-    const HOPS: &str = "SMOOTH_HOPS";
+    const HOPS: &str = "ZEROLESTIA_HOPS";
     let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
     let hops = hops(&std::env::var(HOPS).unwrap_or_default(), now);
     unsafe { std::env::set_var(HOPS, format!("{} {now}", hops + 1)) };
@@ -158,7 +158,7 @@ fn place(address: &str) -> Option<Place> {
 mod tests {
     use super::*;
     fn wish(rest: &str) -> Wish {
-        let line = format!(r#""C:\Program Files\Smooth\smooth-shell.exe" --intercept-explorer "C:\Windows\explorer.exe" {rest}"#);
+        let line = format!(r#""C:\Program Files\Zerolestia\zero-shell.exe" --intercept-explorer "C:\Windows\explorer.exe" {rest}"#);
         read(told(&line).unwrap())
     }
     #[test]

@@ -130,7 +130,7 @@ fn place(exe: &Path, bytes: &[u8], r: &Release) -> Result<(), String> {
         f.sync_all()
     };
     // A folder that belongs to administrators, for example.
-    write().map_err(|e| format!("{} {e}", tr("Smooth Desktop cannot change its own file:")))?;
+    write().map_err(|e| format!("{} {e}", tr("Zerolestia cannot change its own file:")))?;
     if says(&new).as_deref() != Some(&format!("{} {}", smooth_core::APP, r.version)) {
         let _ = std::fs::remove_file(&new);
         return Err(tr("The new version does not start on this computer").into());
@@ -164,7 +164,7 @@ fn exchange(exe: &Path, r: &Release) -> Result<(), String> {
     make_room(exe);
     // Windows lets a program that is running be renamed, but not overwritten.
     let swapped = std::fs::rename(exe, &old).and_then(|()| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
-    swapped.map_err(|e| format!("{} {e}", tr("Smooth Desktop cannot change its own file:")))
+    swapped.map_err(|e| format!("{} {e}", tr("Zerolestia cannot change its own file:")))
 }
 /// The name of the one before must be free.
 fn make_room(exe: &Path) {
@@ -209,7 +209,7 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
         smooth_platform::wins::end(pid);
     }
     let me = exe();
-    // smooth-desktop.old.exe → smooth-desktop.exe
+    // zerolestia.old.exe → zerolestia.exe
     let exe = me.with_extension("").with_extension("exe");
     if exe == me {
         return;
@@ -241,7 +241,7 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
 mod tests {
     use super::*;
     fn dir(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("smooth-update-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("zerolestia-update-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -251,14 +251,14 @@ mod tests {
     }
     #[test]
     fn names_of_the_files() {
-        let exe = Path::new(r"C:\Some.folder\smooth-desktop.exe");
-        assert_eq!(new(exe), Path::new(r"C:\Some.folder\smooth-desktop.new.exe"));
+        let exe = Path::new(r"C:\Some.folder\zerolestia.exe");
+        assert_eq!(new(exe), Path::new(r"C:\Some.folder\zerolestia.new.exe"));
         assert_eq!(old(exe).with_extension("").with_extension("exe"), exe);
         for f in aside(exe).chain([old(exe), exe.into()]) {
-            assert_eq!(plain(&f.to_string_lossy()), r"c:\some.folder\smooth-desktop.exe");
+            assert_eq!(plain(&f.to_string_lossy()), r"c:\some.folder\zerolestia.exe");
         }
         // Also when somebody has given the program a name with dots.
-        let own = Path::new(r"C:\smooth-desktop-1.0.0.exe");
+        let own = Path::new(r"C:\zerolestia-1.0.0.exe");
         assert_eq!(old(own).with_extension("").with_extension("exe"), own);
         assert_eq!(plain(r"C:\Old\my.older.exe"), r"c:\old\my.older.exe");
     }
@@ -267,7 +267,7 @@ mod tests {
     fn files_change_places() {
         use std::os::windows::fs::OpenOptionsExt;
         let d = dir("swap");
-        let exe = d.join("smooth-desktop.exe");
+        let exe = d.join("zerolestia.exe");
         std::fs::write(&exe, "one").unwrap();
         std::fs::write(new(&exe), "two").unwrap();
         std::fs::write(old(&exe), "zero").unwrap();
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn a_wrong_file_changes_nothing() {
         let d = dir("wrong");
-        let exe = d.join("smooth-desktop.exe");
+        let exe = d.join("zerolestia.exe");
         std::fs::write(&exe, "the old one").unwrap();
         assert!(place(&exe, b"not a program", &release(b"not a program")).is_err());
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);

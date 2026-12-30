@@ -21,7 +21,7 @@ enum What {
 /// Us, in any of our forms. A line may name a path with short names, so the end of it counts.
 fn own(line: &str) -> bool {
     let l = line.to_lowercase();
-    ["smooth-desktop", "smooth-shell", "smooth-keys"].iter().any(|n| l.contains(n))
+    ["zerolestia", "zero-shell", "zero-keys"].iter().any(|n| l.contains(n))
 }
 /// The program at the beginning of a line.
 fn program(line: &str) -> Option<String> {
@@ -64,11 +64,11 @@ fn first() -> bool {
         return false;
     }
     let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\SessionInfo\{id}");
-    if util::reg_keys(HKEY_CURRENT_USER, &key).iter().any(|k| k == "SmoothPrograms") {
+    if util::reg_keys(HKEY_CURRENT_USER, &key).iter().any(|k| k == "ZerolestiaPrograms") {
         return false;
     }
     // It is gone by itself after signing out.
-    util::reg_volatile(HKEY_CURRENT_USER, &key, "SmoothPrograms").is_ok()
+    util::reg_volatile(HKEY_CURRENT_USER, &key, "ZerolestiaPrograms").is_ok()
 }
 
 pub fn run() {
@@ -152,7 +152,7 @@ mod tests {
     }
     #[test]
     fn we_do_not_start_ourselves() {
-        assert!(own(r#""C:\Program Files\Smooth Desktop\smooth-desktop.exe""#) && own(r"C:\X\Smooth-Shell.exe") && !own(r"C:\Program Files\Smoothie\s.exe"));
+        assert!(own(r#""C:\Program Files\Zerolestia\zerolestia.exe""#) && own(r"C:\X\Zero-Shell.exe") && !own(r"C:\Program Files\Smoothie\s.exe"));
         assert!(all().iter().all(|w| matches!(w, What::Line(l) | What::File(l) if !own(l))));
     }
 }

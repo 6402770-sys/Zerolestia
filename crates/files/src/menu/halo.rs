@@ -77,7 +77,7 @@ pub(super) unsafe fn behind(menu: HWND, w: i32, h: i32, inset: i32, r: i32) {
     });
     let Ok(old) = old else { return };
     if let Some(old) = old { DestroyWindow(old); }
-    let (by, class) = (spread(), crate::w("SmoothHalo"));
+    let (by, class) = (spread(), crate::w("ZerolestiaHalo"));
     static CLASS: std::sync::Once = std::sync::Once::new();
     CLASS.call_once(|| {
         let c = WNDCLASSW { lpfnWndProc: Some(proc), lpszClassName: class.as_ptr(), ..std::mem::zeroed() };

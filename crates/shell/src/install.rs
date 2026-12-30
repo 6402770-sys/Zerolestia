@@ -2,7 +2,7 @@
 //! All of it belongs to the current user and can be undone.
 use crate::win::{call, Call};
 use smooth_core::i18n::tr;
-use smooth_core::{APP, WAS};
+use smooth_core::APP;
 use smooth_platform::{apps, task, taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -21,41 +21,13 @@ type Done = windows::core::Result<()>;
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 /// Task Manager's switch for it.
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Smooth Desktop";
+const REMOVE: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Zerolestia";
 
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
 }
 fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
-}
-
-/// It was called Smooth before: the settings and the start with Windows go on under the new name.
-/// Call it before anything reads the settings.
-pub fn renamed() {
-    if std::env::var_os("SMOOTH_HOME").is_none() {
-        let (from, to) = (folder("LOCALAPPDATA", WAS), folder("LOCALAPPDATA", APP));
-        move_folder(&from, &to);
-    }
-}
-/// All of `from` to `to`, where one of our windows may have been first and left a few files. Settings already there stay.
-fn move_folder(from: &std::path::Path, to: &std::path::Path) {
-    if !from.is_dir() || to.join("config.toml").exists() || std::fs::rename(from, to).is_ok() {
-        return;
-    }
-    for e in std::fs::read_dir(from).into_iter().flatten().flatten() {
-        let _ = std::fs::rename(e.path(), to.join(e.file_name()));
-    }
-    let _ = std::fs::remove_dir(from); // only when it is empty
-}
-/// The same for starting with Windows, which may take a moment.
-pub fn renamed_autostart() {
-    let entry = util::reg_text(HKEY_CURRENT_USER, RUN, WAS).is_some();
-    if (task::on(WAS) || entry) && start_with_windows(&exe().to_string_lossy()).is_ok() {
-        let _ = task::remove(WAS);
-        util::reg_delete(HKEY_CURRENT_USER, RUN, WAS);
-        util::reg_delete(HKEY_CURRENT_USER, APPROVED, WAS);
-    }
 }
 
 pub fn autostart() -> bool {
@@ -98,13 +70,13 @@ pub fn hurry_autostart() {
 // The helper for keys over programs that run as administrator. It has their rights, so its file lies where
 // only an administrator can change it.
 
-const KEYS: &str = "Smooth keys";
+const KEYS: &str = "Zerolestia keys";
 /// A file that only an administrator can change.
 pub fn protected(name: &str) -> PathBuf {
-    folder("ProgramFiles", "Smooth").join(name)
+    folder("ProgramFiles", "Zerolestia").join(name)
 }
 fn keys_file() -> PathBuf {
-    protected("smooth-keys.exe")
+    protected("zero-keys.exe")
 }
 /// Put a program where another one may be running: that one steps aside.
 pub fn put(from: &Path, to: &Path) -> Done {
@@ -155,7 +127,7 @@ pub fn keys_remove() -> Done {
     Ok(())
 }
 pub(crate) fn keys_end() {
-    let _ = Command::new("taskkill.exe").args(["/F", "/IM", "smooth-keys.exe"]).creation_flags(CREATE_NO_WINDOW.0).status();
+    let _ = Command::new("taskkill.exe").args(["/F", "/IM", "zero-keys.exe"]).creation_flags(CREATE_NO_WINDOW.0).status();
     std::thread::sleep(Duration::from_millis(300));
 }
 
@@ -163,10 +135,10 @@ fn folder(var: &str, rest: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(var).unwrap_or_default()).join(rest)
 }
 fn home() -> PathBuf {
-    folder("LOCALAPPDATA", r"Programs\Smooth Desktop")
+    folder("LOCALAPPDATA", r"Programs\Zerolestia")
 }
 fn shortcut() -> PathBuf {
-    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth Desktop.lnk")
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Zerolestia.lnk")
 }
 
 /// Ask the running copy to leave, and wait until its file is free.
@@ -178,14 +150,14 @@ fn stop(file: &Path) -> Done {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    Err(wrong(tr("Smooth Desktop is still running")))
+    Err(wrong(tr("Zerolestia is still running")))
 }
 
 /// Copy this program to the user's programs, with a shortcut and an entry in Installed apps.
 pub fn install() -> Done {
     // Shortcuts are written by a COM object.
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-    let (from, to) = (exe(), home().join("smooth-desktop.exe"));
+    let (from, to) = (exe(), home().join("zerolestia.exe"));
     if from != to {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
@@ -219,7 +191,7 @@ pub fn install() -> Done {
 
 /// Another version runs from the same file now: Installed apps should say so.
 pub fn updated() {
-    if exe() == home().join("smooth-desktop.exe") && util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_some() {
+    if exe() == home().join("zerolestia.exe") && util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_some() {
         let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     }
 }
@@ -227,10 +199,10 @@ pub fn updated() {
 /// Undo all of it. Settings and lists are deleted only when the user says so.
 pub fn uninstall() -> Done {
     let ask = |text: &str, kind| unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(APP), kind | MB_SETFOREGROUND) };
-    if ask(tr("Remove Smooth Desktop from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
+    if ask(tr("Remove Zerolestia from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
-    let to = home().join("smooth-desktop.exe");
+    let to = home().join("zerolestia.exe");
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
     crate::parts::give_folders();
@@ -247,13 +219,13 @@ pub fn uninstall() -> Done {
     let _ = std::fs::remove_file(shortcut());
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.
-    let ours = std::env::var_os("SMOOTH_HOME").is_none() && util::data_dir().exists();
+    let ours = std::env::var_os("ZEROLESTIA_HOME").is_none() && util::data_dir().exists();
     if ours && ask(tr("Delete your settings, notes and lists too?"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
         let _ = std::fs::remove_dir_all(util::data_dir());
     } else if ours {
         smooth_core::store::forget(&util::data_dir());
     }
-    ask(tr("Smooth Desktop has been removed."), MB_OK | MB_ICONINFORMATION);
+    ask(tr("Zerolestia has been removed."), MB_OK | MB_ICONINFORMATION);
     if exe() == to {
         // A running program cannot delete itself, so a command does it a moment later:
         // this one file, and its folder if nothing else is in it.
@@ -267,10 +239,10 @@ pub fn uninstall() -> Done {
 }
 
 pub fn failed(e: &Error) {
-    if std::env::var_os("SMOOTH_TEST").is_some() {
+    if std::env::var_os("ZEROLESTIA_TEST").is_some() {
         return eprintln!("{e}");
     }
     unsafe {
-        MessageBoxW(None, &HSTRING::from(e.message()), w!("Smooth Desktop"), MB_OK | MB_ICONERROR);
+        MessageBoxW(None, &HSTRING::from(e.message()), w!("Zerolestia"), MB_OK | MB_ICONERROR);
     }
 }

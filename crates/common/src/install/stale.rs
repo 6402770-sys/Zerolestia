@@ -181,7 +181,7 @@ pub fn restart_stale_component(
                 "rs-launcher.exe" => (Some("rs-launcher"), true),
                 "rust-settings.exe" => {
                     // the night light is a hidden helper of the same exe; without it the filter goes at the next game or sleep
-                    night_light = crate::reg::get_dword(r"HKCU\Software\WinRust\NightLight", "Kelvin").is_some_and(|k| k > 0).then(|| path.clone());
+                    night_light = crate::reg::get_dword(r"HKCU\Software\Zerolestia\WinRust\NightLight", "Kelvin").is_some_and(|k| k > 0).then(|| path.clone());
                     (None, !windows.is_empty())
                 }
                 "oxid-settings.exe" | "photoview.exe" | "debloat.exe" | "purge.exe" => (None, false),

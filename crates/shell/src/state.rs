@@ -431,7 +431,7 @@ pub struct State {
     pub update: crate::update::Stage,
 }
 
-/// Smooth Desktop instead of Explorer, for good.
+/// Zerolestia instead of Explorer, for good.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Permanent {
     /// Set up in Windows.

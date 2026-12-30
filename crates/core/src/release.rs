@@ -4,9 +4,9 @@ use serde_json::Value;
 use std::fmt;
 
 /// Where releases come from.
-pub const REPO: &str = "laroping/smooth-desktop";
+pub const REPO: &str = "6402770-sys/Zerolestia";
 /// The file of a release that is the program.
-const FILE: &str = "smooth-desktop.exe";
+const FILE: &str = "zerolestia.exe";
 /// Nothing this program has a reason to be bigger than.
 pub const LARGEST: u64 = 64 << 20;
 
@@ -87,8 +87,8 @@ mod tests {
         let mut v = serde_json::json!({
             "tag_name": "v1.3.0", "draft": false, "prerelease": false,
             "assets": [{
-                "name": "smooth-desktop.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
-                "browser_download_url": "https://github.com/laroping/smooth-desktop/releases/download/v1.3.0/smooth-desktop.exe",
+                "name": "zerolestia.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
+                "browser_download_url": "https://github.com/6402770-sys/Zerolestia/releases/download/v1.3.0/zerolestia.exe",
             }],
         });
         change(&mut v);
@@ -116,12 +116,12 @@ mod tests {
     fn not_a_release() {
         assert_eq!(answer(|v| v["prerelease"] = true.into()), None);
         assert_eq!(answer(|v| v["draft"] = true.into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["name"] = "smooth-desktop-arm64.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["name"] = "zerolestia-arm64.exe".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["size"] = (1u64 << 40).into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/laroping/smooth-desktop-x/releases/download/v1.3.0/smooth-desktop.exe".into()), None);
-        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/laroping/smooth-desktop/releases/download/v1.3.0/smooth-desktop.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "https://github.com/6402770-sys/Zerolestia-x/releases/download/v1.3.0/zerolestia.exe".into()), None);
+        assert_eq!(answer(|v| v["assets"][0]["browser_download_url"] = "http://github.com/6402770-sys/Zerolestia/releases/download/v1.3.0/zerolestia.exe".into()), None);
         assert_eq!(read(r#"{"message": "Not Found"}"#), None);
     }
     #[test]
