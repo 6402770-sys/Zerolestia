@@ -33,6 +33,10 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// The form of the bar: a part of the frame, islands of glass around a pill, or straight groups without one.
+    Shape { United, Pills, Islands }
+);
 choice!(Glass { Live, Wallpaper, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
@@ -117,6 +121,7 @@ pub struct Config {
     pub general: General,
     pub look: Look,
     pub bar: Bar,
+    pub frame: Frame,
     pub home: Home,
     pub weather: WeatherCfg,
     pub search: SearchCfg,
@@ -173,11 +178,24 @@ pub struct Look {
     pub album_colour: bool,
 }
 
+/// Where along the bar an island lies. Each of them is a row of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Zone {
+    Left,
+    Centre,
+    Right,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    pub shape: Shape,
+    /// From left to right, through all three zones.
     pub order: Vec<Island>,
+    /// Those at the ends of the bar, also while they are switched off. The rest is in the middle.
+    pub left: Vec<Island>,
+    pub right: Vec<Island>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -212,11 +230,64 @@ impl Bar {
             self.tray_pins.retain(|k| k != key);
         } else {
             self.tray_pins.push(key.to_owned());
-            if !self.order.contains(&Island::Tray) {
-                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
-                self.order.insert(at, Island::Tray);
-            }
+            self.add_tray();
         }
+    }
+    /// Next to the status, wherever that is.
+    pub fn add_tray(&mut self) {
+        if !self.order.contains(&Island::Tray) {
+            self.put(Island::Tray, self.zone(Island::Status), Some(Island::Status));
+        }
+    }
+    pub fn zone(&self, i: Island) -> Zone {
+        if self.left.contains(&i) {
+            Zone::Left
+        } else if self.right.contains(&i) || i == Island::ShowDesktop && self.order.last() == Some(&i) {
+            // At the end of the row the button for the desktop goes to the corner, where Windows has its own.
+            Zone::Right
+        } else {
+            Zone::Centre
+        }
+    }
+    /// Move an island in front of another one of that zone, or to its end.
+    pub fn put(&mut self, i: Island, zone: Zone, before: Option<Island>) {
+        for list in [&mut self.order, &mut self.left, &mut self.right] {
+            list.retain(|o| *o != i);
+        }
+        match zone {
+            Zone::Left => self.left.push(i),
+            Zone::Centre => {}
+            Zone::Right => self.right.push(i),
+        }
+        let at = before.and_then(|b| self.order.iter().position(|o| *o == b)).unwrap_or(self.order.len());
+        self.order.insert(at, i);
+        self.arrange();
+    }
+    /// One step along the bar: past its neighbour, or into the next zone. `false` if it is at the end already.
+    pub fn shift(&mut self, i: Island, right: bool) -> bool {
+        let Some(at) = self.order.iter().position(|o| *o == i) else { return false };
+        let zone = self.zone(i);
+        let next = if right { Some(at + 1) } else { at.checked_sub(1) };
+        if let Some(k) = next.filter(|k| self.order.get(*k).is_some_and(|o| self.zone(*o) == zone)) {
+            self.order.swap(at, k);
+            return true;
+        }
+        let to = match (zone, right) {
+            (Zone::Left, true) | (Zone::Right, false) => Zone::Centre,
+            (Zone::Centre, true) => Zone::Right,
+            (Zone::Centre, false) => Zone::Left,
+            _ => return false,
+        };
+        let mut there = self.order.iter().copied().filter(|o| *o != i && self.zone(*o) == to);
+        // The button for the desktop would go back to its corner from the end of the row.
+        let before = if right { there.next() } else { there.last().filter(|_| i == Island::ShowDesktop) };
+        self.put(i, to, before);
+        true
+    }
+    fn arrange(&mut self) {
+        let mut all: Vec<_> = self.order.iter().map(|i| (self.zone(*i), *i)).collect();
+        all.sort_by_key(|z| z.0);
+        self.order = all.into_iter().map(|z| z.1).collect();
     }
 }
 
@@ -224,6 +295,24 @@ impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
     pub const GAP_MAX: u8 = 32;
+}
+
+/// The band around the whole screen, in units of the interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Frame {
+    pub on: bool,
+    pub width: u8,
+    /// Of the inner corners.
+    pub radius: u8,
+    /// How the panels at its sides are opened: by resting the pointer on them, by a click or a pull, by Win+W.
+    pub hover: bool,
+    pub drag: bool,
+    pub key: bool,
+}
+impl Frame {
+    pub const WIDTH: (u8, u8) = (2, 24);
+    pub const RADIUS_MAX: u8 = 40;
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -328,7 +417,10 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            shape: Shape::United,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps],
+            left: vec![],
+            right: vec![],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -350,6 +442,11 @@ impl Default for Bar {
             tray_pins: vec![],
             all_tray_icons: false,
         }
+    }
+}
+impl Default for Frame {
+    fn default() -> Self {
+        Self { on: true, width: 8, radius: 22, hover: true, drag: true, key: true }
     }
 }
 impl Default for Home {
@@ -411,6 +508,7 @@ impl Config {
             general: section(&t, "general"),
             look: section(&t, "look"),
             bar: section(&t, "bar"),
+            frame: section(&t, "frame"),
             home: section(&t, "home"),
             weather: section(&t, "weather"),
             search: section(&t, "search"),
@@ -437,9 +535,15 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        let mut seen = std::collections::HashSet::new();
+        self.bar.left.retain(|i| seen.insert(*i));
+        self.bar.right.retain(|i| seen.insert(*i));
+        self.bar.arrange();
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.work_area_gap = self.bar.work_area_gap.min(Bar::GAP_MAX);
         self.bar.edge_gap = self.bar.edge_gap.min(Bar::GAP_MAX);
+        self.frame.width = self.frame.width.clamp(Frame::WIDTH.0, Frame::WIDTH.1);
+        self.frame.radius = self.frame.radius.min(Frame::RADIUS_MAX);
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
@@ -464,6 +568,56 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn islands_go_to_the_ends_of_the_bar_and_back() {
+        use Island::*;
+        let mut b = Config::parse("[bar]\norder = [\"disk\", \"cpu\", \"status\", \"pill\", \"apps\"]").bar;
+        b.put(Cpu, Zone::Right, None);
+        assert_eq!((b.zone(Cpu), b.order.clone()), (Zone::Right, vec![Disk, Status, Pill, Apps, Cpu]));
+        b.put(Disk, Zone::Right, Some(Cpu));
+        b.put(Status, Zone::Left, None);
+        assert_eq!(b.order, [Status, Pill, Apps, Disk, Cpu]);
+        // Step by step it gets everywhere, and stops at both ends.
+        let mut steps = vec![];
+        while b.shift(Cpu, false) {
+            steps.push((b.zone(Cpu), b.order.iter().position(|i| *i == Cpu).unwrap()));
+        }
+        assert_eq!(steps, [(Zone::Right, 3), (Zone::Centre, 3), (Zone::Centre, 2), (Zone::Centre, 1), (Zone::Left, 1), (Zone::Left, 0)]);
+        let mut n = 0;
+        while b.shift(Cpu, true) {
+            n += 1;
+        }
+        assert_eq!((n, b.order.last(), b.zone(Cpu)), (6, Some(&Cpu), Zone::Right));
+        // What is switched off comes back to its place.
+        b.order.retain(|i| *i != Cpu);
+        b.order.insert(0, Cpu);
+        let c = Config { bar: b, ..Default::default() };
+        let c = Config::parse(&toml::to_string_pretty(&c).unwrap());
+        assert_eq!((c.bar.zone(Cpu), c.bar.order[0]), (Zone::Right, Status));
+    }
+    #[test]
+    fn an_island_named_twice_is_in_one_place() {
+        let c = Config::parse("[bar]\nleft = [\"cpu\", \"cpu\", \"disk\"]\nright = [\"disk\", \"memory\"]");
+        assert_eq!((c.bar.left, c.bar.right), (vec![Island::Cpu, Island::Disk], vec![Island::Memory]));
+        assert_eq!(c.bar.order.len(), 6);
+    }
+    #[test]
+    fn the_button_for_the_desktop_can_leave_its_corner() {
+        let mut b = Bar::default();
+        b.order.push(Island::ShowDesktop);
+        assert_eq!(b.zone(Island::ShowDesktop), Zone::Right);
+        assert!(b.shift(Island::ShowDesktop, false));
+        assert_eq!((b.zone(Island::ShowDesktop), b.order.last()), (Zone::Centre, Some(&Island::Apps)));
+    }
+    #[test]
+    fn a_frame_stays_within_its_limits_and_one_bad_value_costs_only_itself() {
+        let c = Config::parse("[frame]\nwidth = 200\nradius = \"round\"\non = false\n[bar]\nshape = \"islands\"");
+        assert_eq!((c.frame.on, c.frame.width, c.frame.radius), (false, Frame::WIDTH.1, Frame::default().radius));
+        assert_eq!(c.bar.shape, Shape::Islands);
+        assert!(c.frame.hover && c.frame.drag && c.frame.key);
+        assert!(!Config::parse("[frame]\nhover = false").frame.hover);
+        assert_eq!(Config::parse("[bar]\nshape = \"triangle\"").bar.shape, Shape::United);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

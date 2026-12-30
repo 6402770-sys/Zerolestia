@@ -5,7 +5,7 @@ use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{DiskShows, Island};
+use smooth_core::config::{DiskShows, Island, Shape};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -63,8 +63,12 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
         Pill::Toast => 62.0,
-        _ => PILL_H,
+        _ => pill_rest(st),
     }
+}
+/// How high the pill is with nothing special to show. Only among pills does it stand out.
+pub fn pill_rest(st: &State) -> f32 {
+    if st.cfg.bar.shape == Shape::Pills { PILL_H } else { H }
 }
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
@@ -530,7 +534,7 @@ pub fn music_color(st: &State) -> Color {
 pub fn shot_place(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
     let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
-    Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
+    Some(rect(SHOT_GAP, (pill_rest(st) - SHOT_H) / 2.0, w, SHOT_H))
 }
 
 fn pill(f: &mut Flow, st: &State) {

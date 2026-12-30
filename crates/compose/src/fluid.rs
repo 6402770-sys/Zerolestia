@@ -8,7 +8,9 @@
 //! A path costs the compositor work whenever anything on the screen changes, moving or not: one around the whole
 //! screen took it from 1 to 3.4 % of a computer with 16 threads. So a path is only there while its panel moves, and
 //! only as large as that panel. What rests is a small picture, stretched in its middle.
+use crate::frame::Frame;
 use crate::gfx::{Gfx, Layer};
+use crate::painter::Painter;
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
@@ -67,7 +69,7 @@ pub struct Skin {
 }
 impl Skin {
     /// From below to above: how wide a line along the edge, and its colour. The fill hides the inner half of each.
-    fn lines(&self) -> [(f32, Color); 4] {
+    pub(crate) fn lines(&self) -> [(f32, Color); 4] {
         let dark = |a: f32| Color::BLACK.alpha(a * self.shadow);
         [(self.reach * 2.0, dark(0.05)), (self.reach * 1.1, dark(0.08)), (self.reach * 0.5, dark(0.14)), (2.0, self.rim)]
     }
@@ -207,7 +209,7 @@ impl IGeometrySource2DInterop_Impl for Source_Impl {
 }
 
 /// An outline as Direct2D knows it, seen from `at`. With `around`, everything between it and the edge of that size.
-fn geometry(gfx: &Gfx, o: &Outline, at: P, around: Option<P>) -> Result<ID2D1Geometry> {
+pub(crate) fn geometry(gfx: &Gfx, o: &Outline, at: P, around: Option<P>) -> Result<ID2D1Geometry> {
     let v = |(x, y): P| Vector2 { X: x - at.0, Y: y - at.1 };
     let curves: Vec<D2D1_BEZIER_SEGMENT> = o.curves.iter().map(|c| D2D1_BEZIER_SEGMENT { point1: v(c[0]), point2: v(c[1]), point3: v(c[2]) }).collect();
     unsafe {
@@ -262,9 +264,9 @@ pub fn beats(a: &Animated, now: Instant, eps: f32) -> Vec<f32> {
 
 /// Insets of a picture whose middle is stretched: left, top, right, bottom.
 type Insets = [f32; 4];
-fn nine(gfx: &Rc<Gfx>, skin: &Skin, size: P, insets: Insets, hollow: bool, g: &ID2D1Geometry) -> Result<(CompositionNineGridBrush, Layer)> {
+pub(crate) fn nine(gfx: &Rc<Gfx>, size: P, insets: Insets, hollow: bool, draw: impl FnOnce(&mut Painter)) -> Result<(CompositionNineGridBrush, Layer)> {
     let layer = gfx.layer()?;
-    layer.paint(size.0, size.1, 1.0, |p| p.shape(g, &skin.lines(), skin.fill))?;
+    layer.paint(size.0, size.1, 1.0, draw)?;
     layer.stretch()?;
     let b = gfx.compositor.CreateNineGridBrush()?;
     b.SetInsetsWithValues(insets[0], insets[1], insets[2], insets[3])?;
@@ -292,7 +294,7 @@ pub struct Fluid {
     reach: f32,
     pub root: ContainerVisual,
     panels: RefCell<Vec<Panel>>,
-    _picture: Layer,
+    _frame: Frame,
 }
 
 impl Fluid {
@@ -300,17 +302,11 @@ impl Fluid {
     pub fn new(gfx: &Rc<Gfx>, border: Border, skin: &Skin, bulges: &[Bulge]) -> Result<Fluid> {
         let c = &gfx.compositor;
         let root = c.CreateContainerVisual()?;
-        // A frame that is just large enough to have all four corners.
-        let deep = border.radius.max(skin.reach).ceil() + 1.0;
-        let [top, right, bottom, left] = border.thick.map(|t| t.ceil() + deep);
-        let small = Border { size: (left + right + 2.0, top + bottom + 2.0), ..border };
-        let (brush, picture) = nine(gfx, skin, small.size, [left, top, right, bottom], true, &geometry(gfx, &hole(&small), (0.0, 0.0), Some(small.size))?)?;
-        let frame = c.CreateSpriteVisual()?;
-        frame.SetSize(Vector2 { X: border.size.0, Y: border.size.1 })?;
-        frame.SetBrush(&brush)?;
-        root.Children()?.InsertAtTop(&frame)?;
+        let frame = Frame::new(gfx, &border, skin, Side::Bottom, None)?;
+        frame.show(true, Duration::ZERO)?;
+        root.Children()?.InsertAtTop(&frame.root)?;
         let panels = bulges.iter().map(|g| Panel::new(gfx, &border, skin, g, &root)).collect::<Result<_>>()?;
-        Ok(Fluid { gfx: gfx.clone(), border, reach: skin.reach, root, panels: RefCell::new(panels), _picture: picture })
+        Ok(Fluid { gfx: gfx.clone(), border, reach: skin.reach, root, panels: RefCell::new(panels), _frame: frame })
     }
     pub fn depth(&self, i: usize, now: Instant) -> f32 {
         self.panels.borrow()[i].depth.value(now)
@@ -376,7 +372,10 @@ impl Panel {
             Side::Bottom => [side, far, side, joint],
             Side::Left => [joint, side, far, side],
         };
-        let (brush, picture) = nine(gfx, skin, (at.w, at.h), insets, false, &geometry(gfx, &panel(border, &small), (at.x, at.y), None)?)?;
+        let (brush, picture) = {
+            let g = geometry(gfx, &panel(border, &small), (at.x, at.y), None)?;
+            nine(gfx, (at.w, at.h), insets, false, |p| p.shape(&g, &skin.lines(), skin.fill))?
+        };
         let still = c.CreateSpriteVisual()?;
         still.SetBrush(&brush)?;
         still.SetIsVisible(false)?;

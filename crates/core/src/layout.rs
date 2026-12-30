@@ -1,5 +1,6 @@
-//! Where the islands go: side by side, the whole row in the middle of the screen.
+//! Where the islands go: side by side in the middle of the screen, and at both ends of the bar.
 
+use crate::config::Zone;
 use crate::{rect, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,23 +28,62 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// A row at each end and one in the middle, which gives way to them. Without room for that they are a single row.
+pub fn zones<K: Copy>(items: &[Item<K>], zone: impl Fn(K) -> Zone, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let of = |z: Zone| items.iter().copied().filter(|i| zone(i.kind) == z).collect::<Vec<_>>();
+    let (left, mid, right) = (of(Zone::Left), of(Zone::Centre), of(Zone::Right));
+    let long = |v: &[Item<K>]| v.iter().map(|i| i.w + gap).sum::<f32>();
+    let all: Vec<_> = left.iter().chain(&mid).chain(&right).copied().collect();
+    let end = (width - margin + gap - long(&right)).floor();
+    // Each of them brings the gap behind it; the last one ends at the margin.
+    let (least, most) = (margin + long(&left), end - long(&mid));
+    if (left.is_empty() && right.is_empty()) || least > most {
+        return row(&all, width, gap);
+    }
+    let centred = ((width - (long(&mid) - gap)) / 2.0).round();
+    let mut out = Vec::with_capacity(items.len());
+    for (list, mut x) in [(left, margin), (mid, centred.clamp(least, most)), (right, end)] {
+        for i in list {
+            out.push(Placed { kind: i.kind, x, w: i.w });
+            x += i.w + gap;
+        }
+    }
+    out
+}
+
+/// Which zone something belongs to that is held at `x`. `long`: how long the rows are without it.
+pub fn zone_at(long: [f32; 3], width: f32, margin: f32, x: f32) -> Zone {
+    let (from, to) = ((width - long[1]) / 2.0, (width + long[1]) / 2.0);
+    if x < (margin + long[0] + from) / 2.0 {
+        Zone::Left
+    } else if x > (width - margin - long[2] + to) / 2.0 {
+        Zone::Right
+    } else {
+        Zone::Centre
+    }
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
-/// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
+/// point of it stays where it was: 0 is the left edge, 1 the right one. Those further off, in another zone, only
+/// move when they have to. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
     let Some(at) = row.iter().position(|p| p.kind == who) else { return row.to_vec() };
     let (old, last) = (row[at], (width - margin - w).max(margin));
     let new = Placed { x: (old.x + (old.w - w) * hold).round().clamp(margin, last), w, ..old };
+    let next_to = |a: usize| (row[a + 1].x - row[a].x - row[a].w - gap).abs() < 0.5;
     let mut out = vec![new];
     let mut x = new.x;
-    for p in row[..at].iter().rev() {
-        x -= gap + p.w;
+    for (i, p) in row[..at].iter().enumerate().rev() {
+        let close = x - gap - p.w;
+        x = if next_to(i) { close } else { close.min(p.x) };
         if x < margin {
             break;
         }
         out.insert(0, Placed { x, ..*p });
     }
     let mut x = new.x + new.w + gap;
-    for p in &row[at + 1..] {
+    for (i, p) in row.iter().enumerate().skip(at + 1) {
+        x = if next_to(i - 1) { x } else { x.max(p.x) };
         if x + p.w > width - margin {
             break;
         }
@@ -128,6 +168,36 @@ mod tests {
     }
     fn even(p: &[Placed<char>]) -> bool {
         p.windows(2).all(|w| (w[1].x - w[0].x - w[0].w - 8.0).abs() < 1e-3)
+    }
+    #[test]
+    fn three_rows_keep_to_their_places_while_there_is_room() {
+        let zone = |k: char| match k { 'l' | 'm' => Zone::Left, 'r' | 's' => Zone::Right, _ => Zone::Centre };
+        let items = [it('l', 100.0), it('m', 50.0), it('p', 300.0), it('a', 200.0), it('r', 80.0), it('s', 40.0)];
+        let at = |v: &[Placed<char>], k: char| v.iter().find(|p| p.kind == k).map(|p| (p.x, p.x + p.w)).unwrap();
+        let v = zones(&items, zone, 1920.0, 8.0, 16.0);
+        assert_eq!((at(&v, 'l').0, at(&v, 'm').0, at(&v, 's').1, at(&v, 'r').1), (16.0, 124.0, 1904.0, 1856.0));
+        assert_eq!(at(&v, 'p').0 + at(&v, 'a').1, 1920.0, "the middle stays in the middle");
+        // The middle gives way to a long row, and at last all is one row.
+        for (w, one) in [(860.0, false), (842.0, false), (830.0, true)] {
+            let v = zones(&items, zone, w, 8.0, 16.0);
+            assert!(v.windows(2).all(|p| p[1].x >= p[0].x + p[0].w + 8.0), "{w}: {v:?}");
+            assert_eq!(v[0].x != 16.0, one, "{w}: {v:?}");
+        }
+        assert_eq!(zones(&items[2..4], zone, 1920.0, 8.0, 16.0), row(&items[2..4], 1920.0, 8.0));
+    }
+    #[test]
+    fn a_panel_in_the_middle_leaves_the_ends_alone() {
+        let v = [('l', 16.0, 100.0), ('p', 800.0, 300.0), ('a', 1108.0, 100.0), ('r', 1804.0, 100.0)].map(|(kind, x, w)| Placed { kind, x, w });
+        let g = grow(&v, 'p', 500.0, 0.5, 1920.0, 8.0, 16.0);
+        assert_eq!(g.iter().map(|p| p.x).collect::<Vec<_>>(), [16.0, 700.0, 1208.0, 1804.0]);
+        // Unless it reaches them.
+        let g = grow(&v, 'p', 1500.0, 0.5, 1920.0, 8.0, 16.0);
+        assert_eq!(g.iter().map(|p| p.kind).collect::<String>(), "lpa");
+    }
+    #[test]
+    fn what_is_held_belongs_to_the_nearest_row() {
+        let z = |x: f32| zone_at([100.0, 800.0, 0.0], 2000.0, 10.0, x);
+        assert_eq!([10.0, 354.0, 356.0, 1000.0, 1694.0, 1696.0, 1990.0].map(z), [Zone::Left, Zone::Left, Zone::Centre, Zone::Centre, Zone::Centre, Zone::Right, Zone::Right]);
     }
     #[test]
     fn the_row_is_centred_whatever_is_in_it() {

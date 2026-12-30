@@ -22,9 +22,9 @@ fn tab(st: &State) -> Option<Tab> {
     t.iter().copied().find(|x| *x == st.tab).or(t.first().copied())
 }
 fn weeks(st: &State) -> usize {
-    if !st.month {
-        return 1;
-    }
+    if st.month { month_weeks(st) } else { 1 }
+}
+fn month_weeks(st: &State) -> usize {
     let first = smooth_core::date::Date::new(st.day.y, st.day.m, 1);
     let start = first.week_start(st.cfg.general.week_starts_monday);
     ((first.days() - start.days()) as usize + first.month_len() as usize).div_ceil(7)
@@ -137,7 +137,7 @@ pub fn draw(ui: &mut Ui) {
     }
 }
 
-fn media(ui: &mut Ui, r: Rect) {
+pub(super) fn media(ui: &mut Ui, r: Rect) {
     let (st, c) = (ui.st, ui.c);
     let Some(t) = &st.track else { return };
     let tint = music_color(st);
@@ -396,30 +396,42 @@ pub fn body(ui: &mut Ui) {
                 ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
             }
         }
-        Tab::Notes => {
-            for n in &st.notes {
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 2.0, r.w, h - 4.0);
-                ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
-                r.cut_left(8.0);
-                ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
-                r.cut_left(10.0);
-                ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-                ui.right(&ago(st, n.at), rect(r.right() - 66.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
-                ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 70.0, 20.0), 13.0, 600, c.text);
-                let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
-                ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
-            }
-        }
+        Tab::Notes => notes(ui),
+    }
+}
+/// The list of notifications, one under the other.
+pub(super) fn notes(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area();
+    for n in &st.notes {
+        let h = row_height(Tab::Notes);
+        let mut r = a.cut_top(h);
+        let hit = rect(r.x, r.y + 2.0, r.w, h - 4.0);
+        ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
+        r.cut_left(8.0);
+        ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
+        r.cut_left(10.0);
+        ui.icon_button(r.cut_right(30.0).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+        ui.right(&ago(st, n.at), rect(r.right() - 66.0, r.y + 8.0, 56.0, 16.0), 11.5, 400, c.faint);
+        ui.text(&n.title, rect(r.x, r.y + 6.0, r.w - 70.0, 20.0), 13.0, 600, c.text);
+        let body = if n.body.is_empty() { n.app.clone() } else { n.body.replace('\n', " ") };
+        ui.p.text(&body, rect(r.x, r.y + 25.0, r.w, 32.0), smooth_compose::TextStyle { size: 12.0, weight: 400, align: Align::Left, color: c.dim, wrap: true });
     }
 }
 
-fn calendar(ui: &mut Ui, mut a: Rect) {
+/// One month, for where there is always room for it.
+pub(super) fn month(ui: &mut Ui, a: &mut Rect) {
+    // Whatever the month, the days begin at the same place.
+    let row = ((a.h - 56.0) / 6.0).min(40.0);
+    days(ui, a, true, false, row);
+}
+/// `whole`: all of a month and not one week. `turn`: the name of the month switches between the two.
+fn days(ui: &mut Ui, a: &mut Rect, whole: bool, turn: bool, row: f32) {
     let (st, c) = (ui.st, ui.c);
     let monday = st.cfg.general.week_starts_monday;
     let today = st.today();
     let mut head = a.cut_top(34.0);
-    let step = |n: i64| Act::Day(if st.month { st.day.add_months(n as i32) } else { st.day.add(n * 7) });
+    let step = |n: i64| Act::Day(if whole { st.day.add_months(n as i32) } else { st.day.add(n * 7) });
     ui.icon_button(head.cut_right(32.0).center(28.0, 28.0), g::RIGHT, tr("Later"), step(1));
     ui.icon_button(head.cut_right(32.0).center(28.0, 28.0), g::LEFT, tr("Earlier"), step(-1));
     if st.day != today {
@@ -428,22 +440,27 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     let title = smooth_core::i18n::month_year(st.day);
     let w = ui.p.measure(&title, 14.0, 600) + 36.0;
     let t = head.cut_left(w);
-    ui.spot(t.inset(0.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(st.month);
+    if turn {
+        ui.spot(t.inset(0.0, 3.0), tr("Whole month"), 9.0, Act::Month).role = Role::Toggle(whole);
+    }
     // As much room before the name as after the arrow.
     let mut t = t.inset(10.0, 0.0);
-    ui.p.icon(g::DOWN, t.cut_right(10.0), 10.0, c.dim);
+    let arrow = t.cut_right(10.0);
+    if turn {
+        ui.p.icon(g::DOWN, arrow, 10.0, c.dim);
+    }
     ui.text(&title, t, 14.0, 600, c.text);
 
-    let first = if st.month { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
+    let first = if whole { smooth_core::date::Date::new(st.day.y, st.day.m, 1) } else { st.day }.week_start(monday);
     let names = a.cut_top(22.0).columns(7, 4.0);
     for (i, r) in names.into_iter().enumerate() {
         ui.center(weekday_short(first.add(i as i64).weekday()).trim_end_matches('.'), r, 11.5, 400, c.faint);
     }
-    for week in 0..weeks(st) {
-        for (i, r) in a.cut_top(40.0).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
+    for week in 0..if whole { month_weeks(st) } else { 1 } {
+        for (i, r) in a.cut_top(row).inset(0.0, 1.0).columns(7, 4.0).into_iter().enumerate() {
             let d = first.add((week * 7 + i) as i64);
             let on = d == st.day;
-            let q = r.center(36.0, 36.0);
+            let q = r.center((row - 4.0).max(24.0), (row - 4.0).max(24.0));
             if on {
                 ui.p.fill(q, 12.0, c.accent);
             } else if d == today {
@@ -451,7 +468,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             }
             let col = if on {
                 c.on_accent
-            } else if st.month && d.m != st.day.m {
+            } else if whole && d.m != st.day.m {
                 c.faint
             } else {
                 c.text
@@ -466,6 +483,12 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             ui.spot(q, &long_date(d), 12.0, Act::Day(d)).role = Role::Radio(on);
         }
     }
+}
+
+fn calendar(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let today = st.today();
+    days(ui, &mut a, st.month, true, 40.0);
     a.cut_top(8.0);
     let list = st.agenda(st.day);
     if list.is_empty() {

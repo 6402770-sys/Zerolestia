@@ -220,23 +220,27 @@ pub fn settle() {
     }
 }
 
-/// The screen-edge rectangle a strip reserves on `m`.
-pub fn strip_rect(m: &crate::util::Monitor, top: bool, height: i32) -> RECT {
-    let h = height.max(0);
-    let (from, to) = if top { (m.y, m.y + h) } else { (m.y + m.h - h, m.y + m.h) };
-    RECT { left: m.x, top: from, right: m.x + m.w, bottom: to }
+/// How much is kept free at each side of a screen, in pixels: top, right, bottom, left.
+pub type Depths = [i32; 4];
+/// In the same order.
+const EDGES: [u32; 4] = [ABE_TOP, ABE_RIGHT, ABE_BOTTOM, ABE_LEFT];
+
+/// The rectangle a strip reserves at one side of `m`.
+fn strip_rect(m: &crate::util::Monitor, side: usize, depth: i32) -> RECT {
+    let all = RECT { left: m.x, top: m.y, right: m.x + m.w, bottom: m.y + m.h };
+    let d = depth.max(0);
+    match side {
+        0 => RECT { bottom: all.top + d, ..all },
+        1 => RECT { left: all.right - d, ..all },
+        2 => RECT { top: all.bottom - d, ..all },
+        _ => RECT { right: all.left + d, ..all },
+    }
 }
 
-/// Whether `work` (`left, top, right, bottom`) still overlaps the reserved edge strip.
-pub fn strip_uncovered(work: (i32, i32, i32, i32), m: &crate::util::Monitor, top: bool, height: i32) -> bool {
-    if height <= 0 {
-        return false;
-    }
-    if top {
-        work.1 < m.y + height
-    } else {
-        work.3 > m.y + m.h - height
-    }
+/// Whether `work` (`left, top, right, bottom`) still overlaps what is to be kept free.
+pub fn strip_uncovered(work: (i32, i32, i32, i32), m: &crate::util::Monitor, depths: Depths) -> bool {
+    let w = without(m, depths);
+    depths[0] > 0 && work.1 < w.top || depths[1] > 0 && work.2 > w.right || depths[2] > 0 && work.3 > w.bottom || depths[3] > 0 && work.0 < w.left
 }
 
 /// Current work area of `monitor` as `(left, top, right, bottom)`.
@@ -248,58 +252,66 @@ pub fn work_area(monitor: isize) -> Option<(i32, i32, i32, i32)> {
     })
 }
 
-/// Reserves a strip along the screen edge, so maximised windows do not go under the bar.
+/// Reserves strips along the edges of a screen, so maximised windows do not go under the bar and the frame.
 pub struct Strip {
-    hwnd: isize,
+    /// One window for each side, as Windows lets each of them reserve only one.
+    hwnds: [isize; 4],
+    message: u32,
+    on: std::cell::Cell<[bool; 4]>,
     /// Without Explorer nobody keeps count of strips: the monitor whose work area we have changed ourselves.
     own: std::cell::Cell<Option<RECT>>,
 }
 impl Strip {
-    pub fn new(hwnd: isize, message: u32) -> Strip {
-        if crate::shell::active() {
-            return Strip { hwnd, own: Default::default() };
-        }
-        ask(move || {
-            let mut d = data(crate::util::hwnd(hwnd));
-            d.uCallbackMessage = message;
-            unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
-        });
-        Strip { hwnd, own: Default::default() }
+    /// Explorer sends `message` to these windows when something about the edges changes.
+    pub fn new(hwnds: [isize; 4], message: u32) -> Strip {
+        Strip { hwnds, message, on: Default::default(), own: Default::default() }
     }
-    pub fn set(&self, m: &crate::util::Monitor, top: bool, height: i32) {
-        let rc = strip_rect(m, top, height);
+    pub fn set(&self, m: &crate::util::Monitor, depths: Depths) {
         if crate::shell::active() {
-            let all = strip_rect(m, true, m.h);
-            self.own.set(Some(all));
-            return ask(move || crate::shell::work_area(without(all, rc, top)));
+            self.own.set(Some(without(m, [0; 4])));
+            let rc = without(m, depths);
+            return ask(move || crate::shell::work_area(rc));
         }
-        let edge = if top { ABE_TOP } else { ABE_BOTTOM };
-        let hwnd = self.hwnd;
-        ask(move || {
-            let mut d = data(crate::util::hwnd(hwnd));
-            d.uEdge = edge;
-            d.rc = rc;
-            // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
-            unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
-        });
+        let mut on = self.on.get();
+        for (side, was) in on.iter_mut().enumerate() {
+            let (hwnd, message, rc) = (self.hwnds[side], self.message, strip_rect(m, side, depths[side]));
+            let want = depths[side] > 0;
+            match (std::mem::replace(was, want), want) {
+                (false, false) => {}
+                (true, false) => remove(hwnd),
+                (had, true) => ask(move || {
+                    let mut d = data(crate::util::hwnd(hwnd));
+                    if !had {
+                        d.uCallbackMessage = message;
+                        unsafe { SHAppBarMessage(ABM_NEW, &mut d) };
+                    }
+                    d.uEdge = EDGES[side];
+                    d.rc = rc;
+                    // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
+                    unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
+                }),
+            }
+        }
+        self.on.set(on);
     }
 }
-/// What a strip leaves of its monitor.
-fn without(all: RECT, strip: RECT, top: bool) -> RECT {
-    if top { RECT { top: strip.bottom, ..all } } else { RECT { bottom: strip.top, ..all } }
+fn remove(hwnd: isize) {
+    ask(move || {
+        unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(crate::util::hwnd(hwnd))) };
+    });
+}
+/// What strips leave of their monitor.
+fn without(m: &crate::util::Monitor, d: Depths) -> RECT {
+    RECT { left: m.x + d[3].max(0), top: m.y + d[0].max(0), right: m.x + m.w - d[1].max(0), bottom: m.y + m.h - d[2].max(0) }
 }
 impl Drop for Strip {
     fn drop(&mut self) {
-        if crate::shell::active() {
-            if let Some(all) = self.own.get() {
-                ask(move || crate::shell::work_area(all));
-            }
-            return;
+        if let Some(all) = self.own.get() {
+            return ask(move || crate::shell::work_area(all));
         }
-        let h = self.hwnd;
-        ask(move || {
-            unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(crate::util::hwnd(h))) };
-        });
+        for (side, _) in self.on.get().iter().enumerate().filter(|s| *s.1) {
+            remove(self.hwnds[side]);
+        }
     }
 }
 
@@ -333,27 +345,68 @@ mod tests {
     }
 
     #[test]
-    fn strip_rect_and_work_area_check_top_and_bottom() {
+    fn strips_take_their_side_and_leave_the_rest() {
         let m = crate::util::Monitor { id: 1, name: String::new(), x: -1920, y: 120, w: 1920, h: 1200, scale: 1.0, primary: false };
-        let bottom = strip_rect(&m, false, 60);
-        assert_eq!((bottom.left, bottom.top, bottom.right, bottom.bottom), (-1920, 1260, 0, 1320));
-        let top = strip_rect(&m, true, 60);
-        assert_eq!((top.left, top.top, top.right, top.bottom), (-1920, 120, 0, 180));
+        let four = |r: RECT| (r.left, r.top, r.right, r.bottom);
+        assert_eq!(four(strip_rect(&m, 0, 60)), (-1920, 120, 0, 180));
+        assert_eq!(four(strip_rect(&m, 1, 8)), (-8, 120, 0, 1320));
+        assert_eq!(four(strip_rect(&m, 2, 60)), (-1920, 1260, 0, 1320));
+        assert_eq!(four(strip_rect(&m, 3, 8)), (-1920, 120, -1912, 1320));
+        assert_eq!(four(without(&m, [8, 8, 60, 8])), (-1912, 128, -8, 1260));
+        assert_eq!(four(without(&m, [0, 0, -5, 0])), (-1920, 120, 0, 1320));
 
-        for (top, left) in [(true, (180, 1320)), (false, (120, 1260))] {
-            let w = without(strip_rect(&m, true, m.h), strip_rect(&m, top, 60), top);
-            assert_eq!((w.left, w.top, w.right, w.bottom), (-1920, left.0, 0, left.1));
-        }
+        let bar = [0, 0, 60, 0];
         // Full monitor work area leaves the strip uncovered.
-        assert!(strip_uncovered((-1920, 120, 0, 1320), &m, false, 60));
-        assert!(strip_uncovered((-1920, 120, 0, 1320), &m, true, 60));
+        assert!(strip_uncovered((-1920, 120, 0, 1320), &m, bar));
+        assert!(strip_uncovered((-1920, 120, 0, 1320), &m, [60, 0, 0, 0]));
         // Exact reservation or extra space reserved by another bar is covered.
-        assert!(!strip_uncovered((-1920, 120, 0, 1260), &m, false, 60));
-        assert!(!strip_uncovered((-1920, 120, 0, 1200), &m, false, 60));
-        assert!(!strip_uncovered((-1920, 180, 0, 1320), &m, true, 60));
-        assert!(!strip_uncovered((-1920, 220, 0, 1320), &m, true, 60));
-        assert!(!strip_uncovered((-1920, 120, 0, 1320), &m, false, 0));
+        assert!(!strip_uncovered((-1920, 120, 0, 1260), &m, bar));
+        assert!(!strip_uncovered((-1920, 120, 0, 1200), &m, bar));
+        assert!(!strip_uncovered((-1920, 180, 0, 1320), &m, [60, 0, 0, 0]));
+        assert!(!strip_uncovered((-1920, 220, 0, 1320), &m, [60, 0, 0, 0]));
+        assert!(!strip_uncovered((-1920, 120, 0, 1320), &m, [0; 4]));
+        // With a frame every side counts.
+        let frame = [8, 8, 60, 8];
+        assert!(!strip_uncovered((-1912, 128, -8, 1260), &m, frame));
+        for lost in [(-1920, 128, -8, 1260), (-1912, 120, -8, 1260), (-1912, 128, 0, 1260), (-1912, 128, -8, 1320)] {
+            assert!(strip_uncovered(lost, &m, frame), "{lost:?}");
+        }
     }
+    #[test]
+    #[ignore = "makes maximised windows a little smaller for a moment"]
+    fn windows_keep_off_three_sides_and_get_them_back() {
+        let m = crate::util::monitors().remove(0);
+        let before = work_area(m.id).unwrap();
+        let hwnds: [isize; 4] = std::array::from_fn(|_| unsafe { CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, None, None).unwrap().0 as isize });
+        // The side with the bar is left to whoever has it.
+        let depths = [8, 8, 0, 8];
+        let settle = || {
+            assert!(finish(Duration::from_secs(3)));
+            let until = Instant::now() + Duration::from_millis(400);
+            while Instant::now() < until {
+                let mut msg = MSG::default();
+                while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() } {
+                    unsafe { DispatchMessageW(&msg) };
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let strip = Strip::new(hwnds, WM_APP);
+        strip.set(&m, depths);
+        settle();
+        let during = work_area(m.id).unwrap();
+        strip.set(&m, [0; 4]);
+        settle();
+        let after = work_area(m.id).unwrap();
+        drop(strip);
+        settle();
+        for h in hwnds {
+            let _ = unsafe { DestroyWindow(crate::util::hwnd(h)) };
+        }
+        assert_eq!(during, (m.x + 8, m.y + 8, m.x + m.w - 8, before.3));
+        assert_eq!((after, work_area(m.id).unwrap()), (before, before));
+    }
+
     #[test]
     #[ignore = "opens a window of Windows for a moment"]
     fn the_run_window_comes_to_the_front() {

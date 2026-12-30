@@ -33,6 +33,10 @@ pub enum What {
     Shot,
     /// A new version, and what is new in it.
     Switcher,
+    /// The panel across from the bar.
+    Dash,
+    /// Notifications and quick settings, on the right.
+    Aside,
     Quick(Quick),
     Widget(Island),
     Weather,
@@ -125,6 +129,8 @@ pub enum Slide {
     IconSize,
     WorkAreaGap,
     EdgeGap,
+    FrameWidth,
+    FrameRadius,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

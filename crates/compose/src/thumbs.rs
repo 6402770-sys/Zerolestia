@@ -4,6 +4,7 @@ use std::ffi::c_void;
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F;
 use windows::Win32::Graphics::DirectComposition::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::System::LibraryLoader::*;
@@ -20,8 +21,21 @@ fn shared() -> Option<Shared> {
     }
 }
 
+/// How long one picture of the screen lasts. What the compositor is told reaches the screen this much later than what goes
+/// straight to the window manager.
+pub fn frame() -> Duration {
+    let mut t = DWM_TIMING_INFO { cbSize: size_of::<DWM_TIMING_INFO>() as u32, ..Default::default() };
+    let hz = match unsafe { DwmGetCompositionTimingInfo(HWND::default(), &mut t) } {
+        Ok(()) if t.rateRefresh.uiDenominator > 0 => t.rateRefresh.uiNumerator as f32 / t.rateRefresh.uiDenominator as f32,
+        _ => 60.0,
+    };
+    Duration::from_secs_f32(1.0 / hz.clamp(24.0, 1000.0))
+}
+
 struct Tree {
     dev: IDCompositionDesktopDevice,
+    /// Stays where it is, and may be cut to a part of our window. `host` moves in it.
+    gate: IDCompositionVisual2,
     host: IDCompositionVisual2,
     _target: IDCompositionTarget,
 }
@@ -29,6 +43,14 @@ impl Tree {
     /// The device is lost when the display or the graphics driver starts over.
     fn valid(&self) -> bool {
         unsafe { self.dev.cast::<IDCompositionDevice>().map_or(true, |d| d.CheckDeviceState().is_ok_and(|ok| ok.as_bool())) }
+    }
+    fn cut(&self, to: Option<Rect>) -> Result<()> {
+        unsafe {
+            match to {
+                Some(r) => self.gate.SetClip2(&D2D_RECT_F { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() }),
+                None => self.gate.SetClip(None),
+            }
+        }
     }
 }
 
@@ -41,6 +63,10 @@ pub struct Thumbs {
     /// Where the glass is heading, and the point it opened out of.
     to: (f32, f32),
     from: (f32, f32),
+    /// Only seen in here.
+    gate: Option<Rect>,
+    /// Those on their way out slide away with their glass.
+    sliding: bool,
 }
 
 /// How new pictures come and old ones go: together with the glass they are on.
@@ -144,7 +170,7 @@ struct Pic {
 
 impl Thumbs {
     pub fn new(win: isize) -> Thumbs {
-        Thumbs { win: HWND(win as _), tree: None, shown: vec![], going: vec![], to: (0.0, 0.0), from: (0.0, 0.0) }
+        Thumbs { win: HWND(win as _), tree: None, shown: vec![], going: vec![], to: (0.0, 0.0), from: (0.0, 0.0), gate: None, sliding: false }
     }
     pub fn healthy(&self) -> bool {
         self.tree.as_ref().is_none_or(Tree::valid)
@@ -161,13 +187,26 @@ impl Thumbs {
                     let dev: IDCompositionDesktopDevice = DCompositionCreateDevice2(None)?;
                     let _target = dev.CreateTargetForHwnd(self.win, true)?;
                     let host = dev.CreateVisual()?;
-                    _target.SetRoot(&host)?;
-                    Ok(Tree { dev, host, _target })
+                    let gate = dev.CreateVisual()?;
+                    gate.AddVisual(&host, false, None)?;
+                    _target.SetRoot(&gate)?;
+                    let t = Tree { dev, gate, host, _target };
+                    t.cut(self.gate)?;
+                    Ok(t)
                 })()
                 .ok()
             };
         }
         self.tree.as_ref()
+    }
+    /// Show nothing of them outside this part of our window, in pixels. In effect with the next `show`.
+    pub fn within(&mut self, r: Option<Rect>) {
+        if r != self.gate {
+            self.gate = r;
+            if let Some(t) = &self.tree {
+                let _ = t.cut(r);
+            }
+        }
     }
     fn commit(&self) {
         if let Some(t) = &self.tree {
@@ -184,6 +223,12 @@ impl Thumbs {
         }
         if self.shown.len() == list.len() && self.shown.iter().zip(list).all(|(a, b)| a.source == b.0 && a.at == b.1) {
             return;
+        }
+        // Their glass goes another way than the new one.
+        if std::mem::take(&mut self.sliding) {
+            for (p, _) in std::mem::take(&mut self.going) {
+                self.drop_pic(p);
+            }
         }
         let by = (path.to.0 - self.to.0, path.to.1 - self.to.1);
         let mut old = std::mem::take(&mut self.shown);
@@ -220,6 +265,10 @@ impl Thumbs {
         if let Some((c, ..)) = how.zoom {
             self.from = c;
         }
+        self.travel(path);
+        self.commit();
+    }
+    fn travel(&self, path: &Path) {
         if let Some(t) = &self.tree {
             unsafe {
                 let _ = if path.steps.len() < 2 {
@@ -231,6 +280,27 @@ impl Thumbs {
                 };
             }
         }
+    }
+    /// Go the way of the glass, as they are, until it is out of sight.
+    pub fn slide(&mut self, path: &Path) {
+        if self.shown.is_empty() {
+            return;
+        }
+        let by = (path.to.0 - self.to.0, path.to.1 - self.to.1);
+        let time = Duration::from_secs_f32(path.steps.last().map_or(0.0, |s| s.0));
+        for p in std::mem::take(&mut self.going).into_iter().map(|g| g.0) {
+            self.drop_pic(p);
+        }
+        for p in std::mem::take(&mut self.shown) {
+            if p.page.is_none() || time.is_zero() {
+                self.drop_pic(p);
+            } else {
+                self.going.push((p.moved(by), Instant::now() + time));
+            }
+        }
+        self.sliding = true;
+        self.to = path.to;
+        self.travel(path);
         self.commit();
     }
     /// Fade out, together with the glass if that leaves too and shrinks to this part of its size.

@@ -334,6 +334,17 @@ impl<'a> Painter<'a> {
             Some(g)
         }
     }
+    /// Draw only inside of a shape.
+    pub(crate) fn within(&self, g: &ID2D1Geometry, draw: impl FnOnce(&Self)) {
+        let all = D2D_RECT_F { left: f32::MIN, top: f32::MIN, right: f32::MAX, bottom: f32::MAX };
+        let mut layer = D2D1_LAYER_PARAMETERS1 { contentBounds: all, geometricMask: std::mem::ManuallyDrop::new(Some(g.clone())), maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, maskTransform: Matrix3x2::identity(), opacity: 1.0, ..Default::default() };
+        unsafe {
+            self.dc.PushLayer(&layer, None);
+            draw(self);
+            self.dc.PopLayer();
+            std::mem::ManuallyDrop::drop(&mut layer.geometricMask);
+        }
+    }
     /// Lines of these widths and colours along the edge of a shape, one on the other, and the shape itself on top.
     pub(crate) fn shape(&self, g: &ID2D1Geometry, lines: &[(f32, Color)], fill: Color) {
         for (width, col) in lines {

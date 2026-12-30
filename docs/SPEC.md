@@ -24,7 +24,7 @@ Usa el motor de Smooth Desktop y toma la forma y la interacción de Caelestia-sh
 
   | Borde | Panel |
   |---|---|
-  | Arriba | Dashboard: hora, calendario, música, clima, rendimiento |
+  | Arriba (el lado opuesto a la barra) | Dashboard: hora, calendario, música, clima, rendimiento |
   | Abajo | Barra y launcher |
   | Derecha | Notificaciones, ajustes rápidos, volumen y brillo, apagado |
   | Izquierda | Libre. Ahí irá la barra vertical |
@@ -35,7 +35,7 @@ Usa el motor de Smooth Desktop y toma la forma y la interacción de Caelestia-sh
 
 Tres estilos, a elección:
 
-1. **Unida:** todo sobre el marco, sin islas ni píldora. Propuesta como predeterminada.
+1. **Unida:** todo sobre el marco, sin islas ni píldora. Es la predeterminada.
 2. **Píldoras:** como Smooth hoy.
 3. **Islas:** grupos separados y rectos, sin la píldora central.
 

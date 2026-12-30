@@ -6,7 +6,7 @@ use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
 use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
 use smooth_compose::play;
-use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
+use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape, Side};
 use smooth_core::color::Color;
 use smooth_core::config::Edge;
 use smooth_core::{rect, Rect};
@@ -818,9 +818,12 @@ pub struct Surface {
 }
 
 impl Surface {
-    /// `anchor`: the point that stays while the glass grows.
-    pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32), over: bool) -> Result<Surface> {
+    /// `anchor`: the point that stays while the glass grows. `dock`: the side of the frame it is a part of.
+    pub fn new(cx: &Cx, style: &GlassStyle, overlay: (f32, f32), what: &What, r: Rect, anchor: (f32, f32), over: bool, dock: Option<Side>) -> Result<Surface> {
         let glass = Glass::new(cx.gfx, overlay)?;
+        if let Some(side) = dock {
+            glass.join(side)?;
+        }
         // It lies on other glass.
         if over {
             glass.over()?;
@@ -839,7 +842,10 @@ impl Surface {
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: if self.glass.joined().is_some() { (self.radius(cx.st) * cx.scale).round() } else { self.radius(cx.st) * cx.scale } }
+    }
+    pub fn radius(&self, st: &State) -> f32 {
+        if self.glass.joined().is_some() { crate::layout::curve(st) } else { views::radius(st, &self.what, self.rect) }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -899,9 +905,10 @@ impl Surface {
         self.glass.move_to(self.shape(cx, r), spring)
     }
     /// Colours or sizes changed: start over. Other colours of the glass, as between light and dark, fade over.
-    pub fn retint(&mut self, cx: &Cx) -> Result<()> {
+    pub fn retint(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         let duration = if cx.st.look.animations { Duration::from_millis(70) } else { Duration::ZERO };
         self.glass.retint(&cx.st.pal, duration)?;
+        self.glass.dress(style, &cx.st.pal)?;
         if self.what == What::Settings(crate::state::Page::Look) {
             if let Some(body) = &mut self.page.body {
                 body.paint(cx, &self.what, true)?;

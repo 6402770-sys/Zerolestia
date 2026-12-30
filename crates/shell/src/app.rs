@@ -31,6 +31,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LBUTTON, VK_MBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -54,6 +55,8 @@ pub enum Tick {
     Tip,
     /// The pointer left a preview.
     Unhover,
+    /// It rests on a part of the frame that a panel comes out of.
+    Brim,
     Snip,
     DragStrip,
     DragActivate,
@@ -209,6 +212,8 @@ pub struct App {
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
     pub soft: bool,
+    /// The part of the frame the pointer is on: which screen, and what comes out there.
+    pub brim: Option<(isize, What)>,
     /// When a panel or a menu was opened last, and how often it has taken the keyboard back since.
     opened: (Instant, u8),
     /// Whose keyboard it was before a panel took it.
@@ -337,6 +342,7 @@ impl App {
             focus: None,
             focus_name: String::new(),
             soft: false,
+            brim: None,
             opened: (Instant::now(), 0),
             before: 0,
             passing: None,
@@ -549,7 +555,8 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let stats = widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let dash = self.panel() == Some(&What::Dash);
+        let stats = dash || widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -568,7 +575,7 @@ impl App {
             self.cancel(Tick::Stats);
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
+        let home = self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Dash));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {
@@ -614,7 +621,7 @@ impl App {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
                 }
-                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+                self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Dash)) { topic::MEDIA } else { 0 };
             }
             Tick::Stats => {
                 let open = self.top_shown().is_some();
@@ -632,7 +639,7 @@ impl App {
                 let disk_bar = bar && self.st.cfg.bar.order.contains(&Island::Disk);
                 let ask = StatsAsk {
                     network: widget == Some(Island::Network) || bar && self.st.cfg.bar.order.contains(&Island::Network),
-                    disks: widget == Some(Island::Disk) || disk_bar,
+                    disks: widget == Some(Island::Disk) || disk_bar || self.panel() == Some(&What::Dash),
                     disk_activity: widget == Some(Island::Disk) || disk_bar && self.st.cfg.bar.disk == DiskShows::Activity,
                     top: open || old,
                 };
@@ -698,8 +705,9 @@ impl App {
                     None => {}
                 }
             }
+            Tick::Brim => self.open_brim(),
             Tick::Unhover => {
-                if self.soft {
+                if self.soft && self.brim.is_none() {
                     self.close(false);
                 }
             }
@@ -1493,6 +1501,8 @@ impl App {
         keys::FILES.store(on && g.own_files, Relaxed);
         keys::TASKS.store(on && g.own_tasks, Relaxed);
         keys::FIND.store(on && g.find_key, Relaxed);
+        let dash = self.st.cfg.frame.on && self.st.cfg.frame.key;
+        keys::DASH.store(on && dash, Relaxed);
         // The permanent list handles WM_CONTEXTMENU and Space itself.
         let explorer_desk = on && g.own_desktop && !self.st.permanent.active;
         keys::DESK.store(explorer_desk && !self.game, Relaxed);
@@ -1501,7 +1511,7 @@ impl App {
             // Refresh Windows' live desktop layout while Explorer still owns the desktop.
             util::thread("win-layout", || { rust_explorer::capture_windows_layout(); });
         }
-        if snip || win_only || alt_tab || on && (win || g.media_keys || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key || g.settings_key != 0) {
+        if snip || win_only || alt_tab || on && (win || g.media_keys || clips || g.own_files || g.own_tasks || g.own_desktop || g.find_key || dash || g.settings_key != 0) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -1547,7 +1557,7 @@ impl App {
     fn reserve(&mut self) {
         let c = &self.st.cfg;
         wins::FOLLOW.store(c.bar.hide == Hide::Covered, Relaxed);
-        let on = c.bar.reserve_space && c.bar.hide == Hide::Never && self.st.general().replace_taskbar && !self.run.trial;
+        let on = crate::layout::reserves(&self.st) && self.st.general().replace_taskbar && !self.run.trial;
         for s in &mut self.screens {
             s.reserve(&self.st, on);
         }
@@ -1725,7 +1735,7 @@ impl App {
         for n in 0..self.screens.len() {
             let id = self.screens[n].m.id;
             let full = self.off() || self.covered.contains(&id) || self.game && self.covered.is_empty();
-            self.screens[n].keep_off(&self.st, full);
+            self.screens[n].keep_off(&self.st, self.motion, full);
             let s = &self.screens[n];
             let away = full || self.st.cfg.bar.hide == Hide::Always || self.reached.contains(&id);
             // It does not leave from under the pointer, except for something that is full screen.
@@ -1735,7 +1745,7 @@ impl App {
             }
             let s = &self.screens[n];
             let panel = self.shown.panel.as_ref().filter(|p| p.monitor == id).map(|p| {
-                in_the_middle(&p.what) || self.off() && p.what == What::Start
+                in_the_middle(&p.what) || p.beside() || self.off() && p.what == What::Start
             });
             let cargo = self.shown.cargo.as_ref().is_some_and(|c| s.concerns(c)) || self.taking.as_ref().is_some_and(|t| s.touches(t.size, t.at));
             let menu = self.shown.menu.as_ref().is_some_and(|p| p.monitor == id);
@@ -1843,6 +1853,16 @@ impl App {
 
     /// Open a panel. `from`: what it belongs to; found out when not given.
     pub fn open(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>) {
+        self.open_at(what, monitor, from, false);
+    }
+    /// `aside`: a page of the panel on the right.
+    pub fn open_at(&mut self, what: What, monitor: Option<isize>, from: Option<Rect>, aside: bool) {
+        // Without a frame there is nothing for them to come out of.
+        let what = match what {
+            What::Aside if !self.st.cfg.frame.on => What::Home,
+            What::Quick(Quick::Main) if aside => What::Aside,
+            w => w,
+        };
         self.clear_tray_menu();
         self.close_menu();
         self.cancel(Tick::Unhover);
@@ -1854,13 +1874,13 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
+            What::Start if crate::layout::floats(&self.st) => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !crate::layout::floats(&self.st) || crate::overlay::panel_owner(&what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.
@@ -1878,7 +1898,7 @@ impl App {
         let was = std::mem::take(&mut self.soft);
         self.clear_tray_menu();
         self.just_opened();
-        self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
+        self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)), aside });
         self.passing = None;
         self.shown.tip = None;
         self.st.monitor = monitor;
@@ -1916,11 +1936,20 @@ impl App {
     }
     /// Open by pointing: no keyboard, and it leaves with the pointer.
     pub fn open_soft(&mut self, what: What, monitor: isize, from: Rect) {
-        self.shown.panel = Some(Panel { what, monitor, from });
+        self.shown.panel = Some(Panel { what, monitor, from, aside: false });
         self.sort_top();
         self.shown.tip = None;
         self.soft = true;
         self.dirty |= topic::VIEW;
+    }
+    /// The pointer has rested on the frame long enough.
+    fn open_brim(&mut self) {
+        let Some((monitor, what)) = self.brim.clone() else { return };
+        let idle = matches!(self.grab, crate::input::Grab::None) && self.shown.menu.is_none() && !self.game;
+        if idle && (self.shown.panel.is_none() || self.soft) && ![VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].into_iter().any(win::held) {
+            self.prepare(&what);
+            self.open_soft(what, monitor, rect(0.0, 0.0, 0.0, 0.0));
+        }
     }
     /// Have ready what a panel is going to show.
     fn prepare(&mut self, w: &What) {
@@ -1956,11 +1985,15 @@ impl App {
                 self.refresh_apps();
             }
             What::Clips => self.open_clips(),
-            What::Home => {
+            What::Home | What::Dash => {
                 self.st.day = self.st.today();
                 self.st.now = util::local_now();
+                if *w == What::Dash {
+                    self.later(Tick::Stats, 0);
+                }
             }
-            What::Quick(q) => {
+            What::Quick(_) | What::Aside => {
+                let q = if let What::Quick(q) = w { *q } else { Quick::Main };
                 let _ = self.to.power.send(power::Pick::Refresh);
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
@@ -2062,7 +2095,7 @@ impl App {
         self.cancel(Tick::Tip);
         self.focus = None;
         self.just_opened();
-        self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0) });
+        self.shown.menu = Some(Panel { what, monitor, from: rect(x, y, 0.0, 0.0), aside: false });
         self.dirty |= topic::VIEW;
         if !self.run.hands_off {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
@@ -2142,7 +2175,7 @@ impl App {
     }
     /// Whether the tray icons are shown in a panel, which has the keyboard. On the bar they leave it where it is.
     fn tray_in_panel(&self) -> bool {
-        self.panel() == Some(&What::Quick(Quick::Main))
+        matches!(self.panel(), Some(What::Quick(Quick::Main) | What::Aside))
     }
     /// A tray app can only take focus for its menu if the foreground app grants it. Until the menu is gone the bar stays
     /// below it.
@@ -2384,6 +2417,9 @@ impl App {
             }
             self.after(Tick::Restyle, 25);
         }
+        if (was.bar.shape, was.frame) != (now.bar.shape, now.frame) {
+            self.after(Tick::Restyle, 25);
+        }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
             let open = self.shown.panel.clone();
             self.start_over();
@@ -2394,12 +2430,12 @@ impl App {
         }
         let g = |c: &Config| {
             let g = &c.general;
-            ((g.own_files, g.own_tasks, g.own_desktop, g.smooth_snip, g.settings_key), g.find_key, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide)
+            ((g.own_files, g.own_tasks, g.own_desktop, g.smooth_snip, g.settings_key), g.find_key, g.replace_taskbar, g.win_key, g.alt_tab, g.media_keys, g.clips_key && c.feeds.clipboard, c.home.notifications, c.bar.reserve_space, c.bar.hide, c.frame.on && c.frame.key)
         };
         if g(&was) != g(&now) {
             self.take_over();
             self.look_around();
-        } else if was.bar.work_area_gap != now.bar.work_area_gap || was.bar.edge_gap != now.bar.edge_gap {
+        } else if (was.bar.work_area_gap, was.bar.edge_gap, was.bar.shape, was.frame) != (now.bar.work_area_gap, now.bar.edge_gap, now.bar.shape, now.frame) {
             self.reserve();
         }
         if !now.alerts.shots || !now.feeds.clipboard {

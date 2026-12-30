@@ -178,11 +178,14 @@ impl List<'_, '_, '_> {
         }
     }
     fn gap_slider(&mut self, title: &str, gap: u8, action: Slide) {
+        self.pixels(title, gap, (0, Bar::GAP_MAX), action);
+    }
+    fn pixels(&mut self, title: &str, gap: u8, (least, most): (u8, u8), action: Slide) {
         let Some(mut q) = self.row(title, "", 224.0) else { return; };
         let value = q.cut_right(52.0);
         q.cut_right(12.0);
         let slider = rect(q.right() - 152.0, q.cy() - 14.0, 152.0, 28.0);
-        self.ui.slider(slider, f32::from(gap) / f32::from(Bar::GAP_MAX), None, title, action);
+        self.ui.slider(slider, f32::from(gap - least) / f32::from(most - least), None, title, action);
         let pixels = (f32::from(gap) * self.ui.p.scale).round() as u32;
         self.ui.right(&format!("{pixels} px"), value, 12.5, 400, self.ui.c.text);
     }
@@ -298,6 +301,21 @@ fn rows(l: &mut List, p: Page) {
             }
         }
         Page::Bar => {
+            l.section(tr("Shape"));
+            l.pick(
+                tr("Bar"),
+                "",
+                picks!(cfg.bar.shape, bar.shape; tr("United") => Shape::United, tr("Pills") => Shape::Pills, tr("Islands") => Shape::Islands),
+            );
+            l.toggle(tr("Frame around the screen"), tr("Windows stay inside it"), cfg.frame.on, |c| c.frame.on ^= true);
+            if cfg.frame.on {
+                let (least, most) = Frame::WIDTH;
+                l.pixels(tr("Width"), cfg.frame.width, (least, most), Slide::FrameWidth);
+                l.pixels(tr("Rounding"), cfg.frame.radius, (0, Frame::RADIUS_MAX), Slide::FrameRadius);
+                l.note(tr("The dashboard comes out across from the bar; notifications and quick settings, from the right side."));
+                l.toggle(tr("Open panels by pointing at the edge"), "", cfg.frame.hover, |c| c.frame.hover ^= true);
+                l.toggle(tr("Open panels by clicking or pulling the edge"), "", cfg.frame.drag, |c| c.frame.drag ^= true);
+            }
             l.section(tr("Position"));
             l.pick(tr("Start"), "", picks!(cfg.bar.start_on_left, bar.start_on_left; tr("Left") => true, tr("Right") => false));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
@@ -321,23 +339,26 @@ fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             let edge_label = if cfg.bar.edge == Edge::Bottom { tr("Gap below the bar") } else { tr("Gap above the bar") };
-            l.gap_slider(edge_label, cfg.bar.edge_gap, Slide::EdgeGap);
-            if cfg.bar.hide == Hide::Never && cfg.bar.reserve_space {
+            if !crate::layout::united(st) {
+                l.gap_slider(edge_label, cfg.bar.edge_gap, Slide::EdgeGap);
+            }
+            if !crate::layout::united(st) && cfg.bar.hide == Hide::Never && cfg.bar.reserve_space {
                 l.gap_slider(tr("Gap between the bar and windows"), cfg.bar.work_area_gap, Slide::WorkAreaGap);
             }
-            l.button(tr("Bar gaps"), "", tr("Reset"), Act::Set(Rc::new(|c| {
+            if !crate::layout::united(st) {
+                l.button(tr("Bar gaps"), "", tr("Reset"), Act::Set(Rc::new(|c| {
                 let defaults = Bar::default();
                 c.bar.edge_gap = defaults.edge_gap;
                 c.bar.work_area_gap = defaults.work_area_gap;
-            })));
+                })));
+            }
             l.section(tr("Islands"));
-            l.note(tr("Drag islands along the bar to arrange them."));
+            l.note(tr("Drag islands along the bar to arrange them, or to either end to keep them there."));
             l.note(tr("Hold a file over empty bar space to show the desktop."));
             l.toggle(tr("Show all app tray icons"), tr("Extra icons stay in the tray overflow"), cfg.bar.all_tray_icons, |c| {
                 c.bar.all_tray_icons ^= true;
-                if c.bar.all_tray_icons && !c.bar.order.contains(&Island::Tray) {
-                    let at = c.bar.order.iter().position(|i| *i == Island::Status).unwrap_or(c.bar.order.len());
-                    c.bar.order.insert(at, Island::Tray);
+                if c.bar.all_tray_icons {
+                    c.bar.add_tray();
                 }
             });
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
@@ -346,19 +367,20 @@ fn rows(l: &mut List, p: Page) {
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
             l.section(tr("Island order"));
-            for (index, &island) in cfg.bar.order.iter().enumerate() {
-                let Some(row) = l.row(island_name(island), "", 82.0) else { continue; };
-                for (offset, glyph, label, step) in [
-                    (70.0, g::UP, tr("Move left"), -1isize),
-                    (32.0, g::DOWN, tr("Move right"), 1isize),
-                ] {
-                    let Some(to) = index.checked_add_signed(step).filter(|&i| i < cfg.bar.order.len()) else { continue; };
+            for &island in &cfg.bar.order {
+                let zone = match cfg.bar.zone(island) {
+                    Zone::Left => tr("Left"),
+                    Zone::Centre => tr("Centre"),
+                    Zone::Right => tr("Right"),
+                };
+                let Some(row) = l.row(island_name(island), zone, 82.0) else { continue; };
+                for (offset, glyph, label, right) in [(70.0, g::UP, tr("Move left"), false), (32.0, g::DOWN, tr("Move right"), true)] {
+                    if !cfg.bar.clone().shift(island, right) {
+                        continue;
+                    }
                     let r = rect(row.right() - offset, row.cy() - 15.0, 32.0, 30.0);
-                    let neighbor = cfg.bar.order[to];
                     let act = Act::Set(Rc::new(move |c| {
-                        if let (Some(a), Some(b)) = (c.bar.order.iter().position(|&i| i == island), c.bar.order.iter().position(|&i| i == neighbor)) {
-                            c.bar.order.swap(a, b);
-                        }
+                        c.bar.shift(island, right);
                     }));
                     l.ui.button(r, Some(glyph), "", Kind::Normal, act).detail = format!("{} · {}", island_name(island), label);
                 }
@@ -440,6 +462,9 @@ fn rows(l: &mut List, p: Page) {
             l.toggle("Alt+Tab", tr("Live window switcher; type to filter, Del closes"), cfg.general.alt_tab, |c| c.general.alt_tab ^= true);
             l.button(tr("Touchpad window switching"), tr("Advanced gestures: swipe Ctrl+Alt+Tab (Shift to reverse), tap Win+S"), tr("Open touchpad settings"), Act::Url("ms-settings:devices-touchpad".into()));
             l.toggle("Alt+Space", tr("Quick search in the middle of the screen, in any program"), cfg.general.find_key, |c| c.general.find_key ^= true);
+            if cfg.frame.on {
+                l.toggle("Win+W", tr("Dashboard"), cfg.frame.key, |c| c.frame.key ^= true);
+            }
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
             l.toggle(
                 "Win+V",
@@ -455,13 +480,14 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + Shift + 1…9", tr("New window of that app")),
                 ("Win + A", tr("Quick settings")),
                 ("Win + N", tr("Notifications")),
+                ("Win + W", if cfg.frame.on && cfg.frame.key { tr("Dashboard") } else { "" }),
                 ("Win + B", tr("Apps in the background")),
                 ("Win + V", tr("What you copied")),
                 ("Win + Ctrl + V", tr("Sound")),
                 ("Alt + Tab", tr("Switch windows")),
                 ("Ctrl + ↵", tr("Open a result as administrator")),
                 ("Esc", tr("Close")),
-            ] {
+            ].into_iter().filter(|s| !s.1.is_empty()) {
                 if let Some(q) = l.row(t, "", 190.0) {
                     let w = l.ui.p.measure(k, 12.5, 600) + 20.0;
                     let r = rect(q.right() - w, q.cy() - 13.0, w, 26.0);

@@ -470,6 +470,13 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
     }
 }
 
+/// A window that is never seen. Windows keeps a side of the screen free for it.
+pub fn keeper() -> isize {
+    unsafe {
+        let made = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), w!(""), WS_POPUP, 0, 0, 0, 0, None, None, None, None);
+        made.map_or(0, id)
+    }
+}
 /// Move and resize a window without activating or redrawing it.
 pub fn place(h: isize, x: i32, y: i32, w: i32, h_px: i32) {
     unsafe {

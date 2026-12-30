@@ -81,13 +81,15 @@ impl App {
             Act::Open(What::Shot) => self.open_soft(What::Shot, at.monitor, at.from),
             Act::Open(w) => {
                 let from = matches!(w, What::Windows(_)).then_some(at.from);
-                self.open(w, Some(at.monitor), from)
+                // The pages of the panel on the right are there too, and so is the way back.
+                let aside = matches!(w, What::Quick(_)) && at.slot == Slot::Pop && self.shown.panel.as_ref().is_some_and(|p| p.aside || p.what == What::Aside);
+                self.open_at(w, Some(at.monitor), from, aside)
             }
             Act::Toggle(w) => {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (crate::layout::floats(&self.st) && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }

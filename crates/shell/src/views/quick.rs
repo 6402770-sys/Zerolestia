@@ -74,7 +74,7 @@ pub fn size(st: &State, ctx: Ctx, q: Quick) -> (f32, f32) {
 pub fn draw(ui: &mut Ui, q: Quick) {
     let a = ui.p.area().inset(PAD, PAD);
     match q {
-        Quick::Main => main(ui, a),
+        Quick::Main => main(ui, a, false),
         Quick::Tray => {
             let mut a = a;
             head(ui, &mut a, tr("Show on the bar"), None);
@@ -149,7 +149,45 @@ pub fn mode_name(m: Mode) -> &'static str {
     }
 }
 
-fn main(ui: &mut Ui, mut a: Rect) {
+/// How high one notification is, and how many are seen at once.
+const NOTE: f32 = 62.0;
+const NOTES: usize = 5;
+
+/// Quick settings with the notifications above them.
+pub fn aside_size(st: &State, ctx: Ctx) -> (f32, f32) {
+    let (w, h) = size(st, ctx, Quick::Main);
+    let list = if !st.cfg.home.notifications { 0.0 } else { 42.0 + if st.notes.is_empty() { 120.0 } else { st.notes.len().min(NOTES) as f32 * NOTE } + 14.0 };
+    (w, h + list)
+}
+pub fn aside(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let mut a = ui.p.area().inset(PAD, PAD);
+    let below = size(st, ui.ctx, Quick::Main).1 - 2.0 * PAD;
+    if st.cfg.home.notifications && a.h - below > 60.0 {
+        let mut head = a.cut_top(32.0);
+        a.cut_top(10.0);
+        if !st.notes.is_empty() {
+            let w = ui.p.measure(tr("Clear everything"), 13.0, 600) + 28.0;
+            ui.button(head.cut_right(w), None, tr("Clear everything"), Kind::Quiet, Act::NotesClear);
+        }
+        ui.text(tr("Notifications"), head.inset(4.0, 0.0), 15.0, 600, c.text);
+        let list = a.cut_top(a.h - below - 14.0);
+        a.cut_top(14.0);
+        if st.notes_denied {
+            ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), "");
+            let b = rect(list.cx() - 80.0, list.bottom() - 40.0, 160.0, 32.0);
+            ui.button(b, None, tr("Open settings"), Kind::Normal, Act::Url("ms-settings:privacy-notifications".into()));
+        } else if st.notes.is_empty() {
+            ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet"));
+        } else {
+            ui.out.body = Some((list, st.notes.len() as f32 * NOTE));
+        }
+    }
+    main(ui, a, true);
+}
+
+/// `shared`: the panel has a list of its own already, so the mixer opens as a page.
+fn main(ui: &mut Ui, mut a: Rect, shared: bool) {
     let (st, c) = (ui.st, ui.c);
     let n = &st.net;
     let row = a.cut_top(62.0).columns(2, 8.0);
@@ -208,13 +246,16 @@ fn main(ui: &mut Ui, mut a: Rect) {
     a.cut_top(10.0);
 
     let label = tr("Volume mixer");
-    let toggle = ui.icon_button(button, if st.mixer { g::UP } else { g::DOWN }, label, Act::Mixer);
-    toggle.role = Role::Toggle(st.mixer);
+    let mixer = st.mixer && !shared;
+    let toggle = ui.icon_button(button, if mixer { g::UP } else if shared { g::RIGHT } else { g::DOWN }, label, if shared { Act::Open(What::Quick(Quick::Sound)) } else { Act::Mixer });
+    if !shared {
+        toggle.role = Role::Toggle(mixer);
+    }
     toggle.tip = Some(label.into());
 
     // Use the tile area so the volume control and the tray stay under the pointer.
     let mut tiles = a.cut_top(152.0);
-    if st.mixer {
+    if mixer {
         ui.text(label, tiles.cut_top(28.0).inset(4.0, 0.0), 12.5, 600, c.dim);
         tiles.cut_bottom(12.0);
         ui.out.body = Some((tiles, session_height(st)));

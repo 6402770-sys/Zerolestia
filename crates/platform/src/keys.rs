@@ -18,6 +18,8 @@ pub enum Key {
     /// Win+1…9, counted from 0; with Shift: a new window.
     App(usize, bool),
     Quick,
+    /// Win+W: the dashboard.
+    Dash,
     /// Win+N: the notifications in the home panel.
     Notifications,
     Tray,
@@ -72,6 +74,7 @@ pub static NOTES: AtomicBool = AtomicBool::new(false);
 pub static FILES: AtomicBool = AtomicBool::new(false);
 pub static TASKS: AtomicBool = AtomicBool::new(false);
 pub static FIND: AtomicBool = AtomicBool::new(false);
+pub static DASH: AtomicBool = AtomicBool::new(false);
 /// Our menu on the desktop, and our copying.
 pub static DESK: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
@@ -155,6 +158,7 @@ struct On {
     files: bool,
     tasks: bool,
     find: bool,
+    dash: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -346,6 +350,7 @@ impl Machine {
                     0x49 if SETTINGS_KEY.load(Relaxed) == 1 + self.shift as u32 => Some(Key::Settings),
                     0x56 if on.clips && !self.shift => Some(Key::Clips),
                     0x45 if on.files && !self.shift => Some(Key::Files),
+                    0x57 if on.dash && !self.shift => Some(Key::Dash),
                     0x53 if self.shift && SMOOTH_SNIP.load(Relaxed) => Some(Key::Native(vk, true)),
                     _ if !on.win => None,
                     0x31..=0x39 => Some(Key::App(vk as usize - 0x31, self.shift)),
@@ -431,6 +436,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     files: FILES.load(Relaxed),
                     tasks: TASKS.load(Relaxed),
                     find: FIND.load(Relaxed),
+                    dash: DASH.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
@@ -489,7 +495,7 @@ fn window(h: isize) -> HWND {
 fn share(on: bool) {
     let h = HOST.load(Relaxed);
     if h != 0 {
-        let bits: usize = if on { ((SETTINGS_KEY.load(Relaxed) as usize & 3) << 10) | [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &SMOOTH_SNIP].iter().enumerate().map(|(i, b)| (b.load(Relaxed) as usize) << i).sum::<usize>() } else { 0usize };
+        let bits: usize = if on { ((DASH.load(Relaxed) as usize) << 12) | ((SETTINGS_KEY.load(Relaxed) as usize & 3) << 10) | [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &SMOOTH_SNIP].iter().enumerate().map(|(i, b)| (b.load(Relaxed) as usize) << i).sum::<usize>() } else { 0usize };
         unsafe {
             let _ = SetPropW(window(h), NOTE, Some(HANDLE(bits as _)));
         }
@@ -517,6 +523,7 @@ fn ours_to_answer() -> bool {
         if high {
             let bits = GetPropW(window(host), NOTE).0 as usize;
             SETTINGS_KEY.store(((bits >> 10) & 3) as u32, Relaxed);
+            DASH.store(bits >> 12 & 1 != 0, Relaxed);
             for (i, b) in [&WIN, &ALT_TAB, &VOLUME, &CLIPS, &NOTES, &WIN_ONLY, &FILES, &FIND, &TASKS, &SMOOTH_SNIP].iter().enumerate() {
                 b.store(bits >> i & 1 != 0, Relaxed);
             }
@@ -571,6 +578,7 @@ impl Key {
             Key::Find => (18, 0),
             Key::SwitchOpen(back) => (19, back as isize),
             Key::Settings => (21, 0),
+            Key::Dash => (22, 0),
             Key::Native(k, shift) => (15, (k as isize) << 1 | shift as isize),
         }
     }
@@ -591,6 +599,7 @@ impl Key {
             13 => Key::Notifications,
             14 => Key::Sound,
             21 => Key::Settings,
+            22 => Key::Dash,
             15 => Key::Native((b >> 1) as u16, b & 1 != 0),
             16 => Key::Files,
             17 => Key::Tasks,
@@ -803,7 +812,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, files: false, tasks: false, find: false, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, files: false, tasks: false, find: false, dash: false, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -857,7 +866,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, dash: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -906,7 +915,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, dash: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });
@@ -1153,6 +1162,14 @@ mod tests {
         assert!(v.iter().all(|v| *v == Verdict::default()));
     }
 
+    #[test]
+    fn the_dashboard_has_a_key_only_when_there_is_one() {
+        let press = [(LWIN, true), (VK_W.0, true), (VK_W.0, false), (LWIN, false)];
+        let keys = |on: &On| run(&mut Machine::default(), on, &press).into_iter().filter_map(|v| v.key).collect::<Vec<_>>();
+        assert_eq!(keys(&On { dash: true, ..ALL }), [Key::Dash]);
+        assert_eq!(keys(&On { dash: true, win: false, ..ALL }), [Key::Dash]);
+        assert_eq!(keys(&ALL), []);
+    }
     #[test]
     fn alt_space_opens_the_quick_search() {
         const SPACE: u16 = VK_SPACE.0;

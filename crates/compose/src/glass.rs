@@ -2,7 +2,9 @@
 //!
 //! The shape is five numbers in one property set. Springs run on those numbers inside the
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
+use crate::fluid::Side;
 use crate::gfx::Gfx;
+use crate::seam::{Formulas, Joint, Seam};
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -42,6 +44,8 @@ pub struct GlassStyle {
     /// HostBackdrop may yield opaque black when Explorer is absent.
     pub limited_host: bool,
     pub frame: Option<CompositionBrush>,
+    /// The frame of the screen, for the panels that are a part of it.
+    pub seam: Option<Seam>,
     /// How far the blur under glass that lies on other glass goes.
     blur: f32,
     /// One for each `Cast`: the picture, how far it reaches and how much is around its middle.
@@ -81,7 +85,7 @@ impl GlassStyle {
             // Ready before the first menu.
             gfx.effect(true, blur, h!("below"))?;
         }
-        Ok(GlassStyle { backdrop, still: None, limited_host: false, frame: None, blur, shadows })
+        Ok(GlassStyle { backdrop, still: None, limited_host: false, frame: None, seam: None, blur, shadows })
     }
 }
 
@@ -175,6 +179,8 @@ pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
     props: CompositionPropertySet,
+    /// What the glass is made of, under the content.
+    floor: ContainerVisual,
     backdrop: SpriteVisual,
     tint: SpriteVisual,
     shadow: SpriteVisual,
@@ -204,11 +210,16 @@ pub struct Glass {
     /// Around open live glass: see `wake`.
     halo: SpriteVisual,
     awake: Cell<bool>,
+    /// Only the content is seen; `bare_at`: when that begins.
+    bare: Cell<bool>,
+    bare_at: Cell<Option<Instant>>,
     live: Cell<bool>,
     /// Until when it is fading in.
     coming: Cell<Option<Instant>>,
     /// Of the glass and its rim, as last told: top to bottom, twice.
     colours: Cell<Option<[Color; 4]>>,
+    /// What ties it to the frame: see `join`.
+    joint: RefCell<Option<Joint>>,
 }
 
 /// How long glass that has just come is still painted as a whole.
@@ -251,15 +262,17 @@ impl Glass {
         body.SetBorderMode(CompositionBorderMode::Soft)?;
         let clip = c.CreateGeometricClipWithGeometry(&geo)?;
         body.SetClip(&clip)?;
+        let floor = c.CreateContainerVisual()?;
+        body.Children()?.InsertAtTop(&floor)?;
         let (backdrop, tint) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
         for v in [&backdrop, &tint] {
             v.StartAnimation(h!("Offset"), &pos3)?;
             v.StartAnimation(h!("Size"), &size)?;
-            body.Children()?.InsertAtTop(v)?;
+            floor.Children()?.InsertAtTop(v)?;
         }
         let still = c.CreateSpriteVisual()?;
         still.SetOpacity(0.0)?;
-        body.Children()?.InsertAbove(&still, &backdrop)?;
+        floor.Children()?.InsertAbove(&still, &backdrop)?;
         let content = c.CreateContainerVisual()?;
         body.Children()?.InsertAtTop(&content)?;
         let above = c.CreateContainerVisual()?;
@@ -287,6 +300,7 @@ impl Glass {
             gfx: gfx.clone(),
             root,
             props,
+            floor,
             backdrop,
             tint,
             shadow,
@@ -310,9 +324,12 @@ impl Glass {
             native: Cell::new(false),
             halo,
             awake: Cell::new(false),
+            bare: Cell::new(false),
+            bare_at: Cell::new(None),
             live: Cell::new(false),
             coming: Cell::new(None),
             colours: Cell::new(None),
+            joint: RefCell::new(None),
         })
     }
 
@@ -333,17 +350,99 @@ impl Glass {
         Ok(x)
     }
 
-    fn colours_of(p: &Palette) -> [Color; 4] {
+    /// Make it a part of the frame at that side: it comes out from behind the inner edge and goes back there. Call it
+    /// once, before `style`, which has to know the frame.
+    pub fn join(&self, side: Side) -> Result<()> {
+        let size = self.rim.Size()?;
+        let j = Joint::new(&self.gfx, side, (size.X, size.Y))?;
+        let kids = self.root.Children()?;
+        kids.Remove(&self.shadow)?;
+        kids.Remove(&self.rim)?;
+        kids.InsertAtBottom(&j.hem)?;
+        kids.InsertAbove(j.corners(), &j.hem)?;
+        j.hem.Children()?.InsertAtTop(&self.rim)?;
+        // Behind it is the wallpaper, as behind the frame.
+        self.calm.set(true);
+        self.joint.replace(Some(j));
+        Ok(())
+    }
+    pub fn joined(&self) -> Option<Side> {
+        self.joint.borrow().as_ref().map(|j| j.side)
+    }
+    /// The part of `style` that is different for glass that belongs to the frame.
+    pub fn dress(&self, s: &GlassStyle, p: &Palette) -> Result<()> {
+        let mut joint = self.joint.borrow_mut();
+        let (Some(j), Some(seam)) = (joint.as_mut(), &s.seam) else { return Ok(()) };
+        let f = Formulas::new(seam, j.side);
+        j.cut(&self.gfx, seam, &self.root)?;
+        j.dress(&self.gfx, seam, &self.props)?;
+        let place = |v: &dyn Fn(&HSTRING, &ExpressionAnimation) -> Result<()>, out: f32, flat: bool| -> Result<()> {
+            let ((x, y), size) = f.outline(out);
+            v(h!("Offset"), &self.expr(&HSTRING::from(if flat { format!("Vector2({x}, {y})") } else { format!("Vector3({x}, {y}, 0)") }))?)?;
+            v(h!("Size"), &self.expr(&HSTRING::from(size))?)
+        };
+        let geo = self.clip.Geometry()?;
+        place(&|n, a| geo.StartAnimation(n, a), 0.0, true)?;
+        // Its line lies outside, like that of the frame.
+        let line = self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.Geometry()?;
+        place(&|n, a| line.StartAnimation(n, a), 0.5, true)?;
+        line.StartAnimation(h!("CornerRadius"), &self.expr(h!("Vector2(g.r + 0.5, g.r + 0.5)"))?)?;
+        place(&|n, a| self.tint.StartAnimation(n, a), 0.0, false)?;
+        let still = self.still.IsVisible()?;
+        if !matches!(s.backdrop, Backdrop::Wallpaper(_)) {
+            place(&|n, a| self.backdrop.StartAnimation(n, a), 0.0, false)?;
+            self.backdrop.SetBrush(&self.gfx.compositor.CreateColorBrushWithColor(ui_color(p.solid))?)?;
+        }
+        // Live glass has the picture of the wallpaper on top, and nothing to look for behind it.
+        self.backdrop.SetIsVisible(!still)?;
+        self.backdrop.SetOpacity(1.0)
+    }
+    /// Where it is out of sight, behind the edge.
+    fn behind(&self, s: Shape) -> Shape {
+        let far = 24.0;
+        let r = s.rect;
+        let (dx, dy) = match self.joined() {
+            Some(Side::Top) => (0.0, -r.h - far),
+            Some(Side::Bottom) => (0.0, r.h + far),
+            Some(Side::Left) => (-r.w - far, 0.0),
+            Some(Side::Right) => (r.w + far, 0.0),
+            None => (0.0, 0.0),
+        };
+        Shape { rect: r.offset(dx, dy), ..s }
+    }
+    /// Come out of the frame, to where it is heading.
+    pub fn flow_in(&self, spring: Option<Spring>) -> Result<()> {
+        let to = self.target();
+        self.move_to(self.behind(to), None)?;
+        self.show()?;
+        self.move_to(to, spring)
+    }
+    /// Go back into it. `tick` hides it when it is gone.
+    pub fn flow_out(&self, spring: Option<Spring>) -> Result<()> {
+        if spring.is_none() || !self.visible() {
+            return self.hide();
+        }
+        self.move_to(self.behind(self.target()), spring)?;
+        self.visible.set(false);
+        let now = Instant::now();
+        self.fade_until.set(Some(now + self.left(now) + Duration::from_millis(20)));
+        Ok(())
+    }
+
+    fn colours_of(&self, p: &Palette) -> [Color; 4] {
+        if self.joined().is_some() {
+            return [p.tint.0, p.tint.0, p.rim, p.rim];
+        }
         [p.tint.0, p.tint.1, p.rim, p.rim.alpha(p.rim.a * 0.3)]
     }
     /// Would it have other colours with these?
     pub fn recolours(&self, p: &Palette) -> bool {
-        self.colours.get().is_some_and(|c| c != Self::colours_of(p))
+        self.colours.get().is_some_and(|c| c != self.colours_of(p))
     }
     /// Update the existing gradients without replacing the live backdrop,
     /// its blur effect, or the surfaces that display the window.
     pub fn retint(&self, p: &Palette, time: Duration) -> Result<()> {
-        let to = Self::colours_of(p);
+        let to = self.colours_of(p);
         if self.colours.get() == Some(to) { return Ok(()); }
         let tint: CompositionLinearGradientBrush = self.tint.Brush()?.cast()?;
         let rim: CompositionLinearGradientBrush = self.rim.Shapes()?.GetAt(0)?
@@ -405,7 +504,7 @@ impl Glass {
         fill.SetBrush(&edge)?;
         fill.StartAnimation(h!("Size"), &size)?;
         fill.StartAnimation(h!("Offset"), &self.expr(h!("Vector3(g.px-g.w*g.ax, g.py-g.h*g.ay, 0)"))?)?;
-        body.Children()?.InsertAbove(&fill, &self.backdrop)?;
+        self.floor.Children()?.InsertAbove(&fill, &self.backdrop)?;
         let output = c.CreateSpriteVisual()?;
         output.SetBrush(&result)?;
         output.StartAnimation(h!("Size"), &size)?;
@@ -420,7 +519,7 @@ impl Glass {
 
     fn restore_panel(&self) -> Result<()> {
         if let Some((body, output, fill)) = self.masked.borrow_mut().take() {
-            body.Children()?.Remove(&fill)?;
+            self.floor.Children()?.Remove(&fill)?;
             body.SetClip(&self.clip)?;
             let children = self.root.Children()?;
             children.InsertAbove(&body, &output)?;
@@ -431,7 +530,7 @@ impl Glass {
 
     /// It takes `time` to get from the colours it has to the new ones.
     pub fn style(&self, s: &GlassStyle, p: &Palette, time: Duration) -> Result<()> {
-        let to = Self::colours_of(p);
+        let to = self.colours_of(p);
         let from = self.colours.replace(Some(to)).filter(|f| !time.is_zero() && *f != to);
         let stop = |i: usize| -> Result<CompositionColorGradientStop> {
             let c = &self.gfx.compositor;
@@ -537,7 +636,8 @@ impl Glass {
         }
         self.shadow.SetBrush(&shadow)?;
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * DROP).round())))?)?;
-        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
+        self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)?;
+        self.dress(s, p)
     }
 
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
@@ -624,6 +724,10 @@ impl Glass {
         self.values.borrow().iter().map(|v| v.left(now, 1.0)).max().unwrap_or_default()
     }
     pub fn panel_rim(&self, visible: bool) {
+        if self.joined().is_some() {
+            return;
+        }
+        let visible = visible && !self.bare.get();
         // The nine-grid shadow overlaps the panel by several pixels. An opaque
         // opening frame used to cover that band, but the live underlay cannot.
         if self.rim.IsVisible().ok() != Some(visible) {
@@ -642,7 +746,7 @@ impl Glass {
     }
 
     pub fn native_underlay(&self, on: bool) {
-        if self.native.replace(on) == on { return; }
+        if self.joined().is_some() || self.native.replace(on) == on { return; }
         if on {
             self.update_mask(self.values.borrow()[4].target().round().clamp(8., 256.) as u32);
         } else {
@@ -708,7 +812,7 @@ impl Glass {
     /// as it happens to be repainting, so the colour jumps with whatever changes nearby. While this
     /// is on, the whole surrounding is always repainted. Only for glass that is open for a moment.
     pub fn wake(&self, on: bool) -> Result<()> {
-        let on = on && self.live.get();
+        let on = on && self.live.get() && self.joined().is_none();
         if self.awake.replace(on) == on {
             return Ok(());
         }
@@ -724,6 +828,19 @@ impl Glass {
         a.SetDuration(span(Duration::from_secs(1)))?;
         a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
         self.halo.StartAnimation(h!("Opacity"), &a)
+    }
+    /// Show the content alone, `after` a while: it lies on something that is its background already.
+    pub fn bare(&self, on: bool, after: Duration) {
+        if on == (self.bare.get() || self.bare_at.get().is_some()) {
+            return;
+        }
+        if on && !after.is_zero() {
+            return self.bare_at.set(Some(Instant::now() + after));
+        }
+        self.bare_at.set(None);
+        self.bare.set(on);
+        let _ = self.floor.SetIsVisible(!on);
+        let _ = self.rim.SetIsVisible(!on);
     }
     /// Cast no shadow.
     pub fn flat(&self) -> Result<()> {
@@ -817,9 +934,13 @@ impl Glass {
     }
     /// Finish a `pop_out`. Returns when to call again.
     pub fn tick(&self, now: Instant) -> Result<Option<Instant>> {
+        if self.bare_at.get().is_some_and(|t| now >= t) {
+            self.bare_at.set(None);
+            self.bare(true, Duration::ZERO);
+        }
         match self.fade_until.get() {
             Some(t) if now >= t => self.hide().map(|_| None),
-            other => Ok(other),
+            other => Ok(other.into_iter().chain(self.bare_at.get()).min()),
         }
     }
 }
