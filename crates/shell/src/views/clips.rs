@@ -358,7 +358,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     }
 }
 /// A picture as large as fits, but a small one is not blown up much.
-fn framed(ui: &Ui, b: &smooth_compose::Bitmap, a: Rect) {
+pub(super) fn framed(ui: &Ui, b: &smooth_compose::Bitmap, a: Rect) {
     let (w, h) = (b.w as f32, b.h as f32);
     let k = (a.w / w).min(a.h / h).min(2.0);
     let r = a.center((w * k).round(), (h * k).round());

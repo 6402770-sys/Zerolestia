@@ -207,12 +207,21 @@ impl App {
 
             Act::OpenPlayer => self.open_player(),
             Act::Media(c) => {
+                if matches!(c, media::Cmd::Seek(_)) {
+                    for s in &mut self.screens {
+                        s.with(&self.st, self.motion, Slot::Pop, |_, s| s.page.settle());
+                    }
+                }
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.
                     if let Some(t) = &mut self.st.track {
                         (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
                         self.dirty |= topic::MEDIA;
                     }
+                }
+                if let (media::Cmd::Seek(to), Some(t)) = (c, &mut self.st.track) {
+                    (t.position, t.at) = (to, Instant::now());
+                    self.dirty |= topic::MEDIA;
                 }
                 let _ = self.to.media.send(c);
             }
@@ -256,9 +265,36 @@ impl App {
                 self.st.tab = t;
                 self.dirty |= topic::VIEW;
             }
+            Act::Mascot => jobs::choose_mascot(&self.link),
+            Act::Like(p) => {
+                self.set(|c| match c.search.liked.iter().position(|x| *x == p) {
+                    Some(i) => drop(c.search.liked.remove(i)),
+                    None => c.search.liked.push(p),
+                });
+                self.dirty |= topic::SEARCH;
+            }
+            Act::OnlyLiked => {
+                self.st.only_liked ^= true;
+                self.look_up();
+                self.dirty |= topic::SEARCH;
+            }
+            Act::Shuffle => self.shuffle(),
+            Act::Pictures => jobs::choose_folder(&self.link),
+            Act::Type(text) => {
+                self.st.drafts.insert(Field::Search, TextBox::new(&text));
+                self.focus = None;
+                self.set_field(Some(Field::Search));
+                self.edited(Field::Search);
+            }
+            Act::Board(b) => {
+                self.st.board = b;
+                self.bring_mascot();
+                self.dirty |= topic::VIEW;
+            }
             Act::Paste(id) => self.paste(id),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
+            Act::Class(c) => self.show_class(c),
             Act::Edit(p) => self.draw_on(p),
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {
@@ -279,6 +315,44 @@ impl App {
                     t.done ^= true;
                 }
                 self.todos_changed();
+            }
+            Act::JotEdit(i) => {
+                if let Some(j) = self.st.jots.get(i) {
+                    self.st.drafts.insert(Field::Jot, TextBox::new(&j.text));
+                    self.st.jot = Some(i);
+                    self.set_field(Some(Field::Jot));
+                    self.dirty |= topic::EDIT | topic::LISTS;
+                }
+            }
+            Act::JotDelete(i) => {
+                if i < self.st.jots.len() {
+                    self.st.jots.remove(i);
+                }
+                if self.st.jot.take().is_some() {
+                    self.st.drafts.insert(Field::Jot, TextBox::default());
+                }
+                self.jots_changed();
+            }
+            Act::Awake => {
+                self.st.awake ^= true;
+                smooth_platform::power::stay_awake(self.st.awake);
+                self.dirty |= topic::VIEW;
+            }
+            Act::Mic => {
+                let _ = self.to.audio.send(audio::Cmd::ToggleMic);
+            }
+            Act::EmptyBin => jobs::bin(&self.link, true),
+            Act::Programs => self.look_for_programs(true),
+            Act::Upgrade(which) => {
+                let Programs::Found(list) = &self.st.programs else { return };
+                let line = match which {
+                    Some(i) => list.get(i).and_then(|u| u.command()),
+                    None => smooth_core::updates::all(list),
+                };
+                let Some(line) = line else { return self.say(tr("That did not work"), "") };
+                // In a window that stays, so that whatever it asks or says can be read.
+                self.programs_at = None;
+                self.act(Act::Run(format!("cmd.exe /k {line}"), false), at)
             }
             Act::TodoDelete(i) => {
                 if i < self.st.todos.len() {
@@ -440,9 +514,15 @@ impl App {
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
-            Act::Wallpaper(p) => util::thread("set wallpaper", move || {
-                wallpaper::set(&p);
-            }),
+            Act::Wallpaper(p) => {
+                // Its colours stay on until Windows has it too.
+                if self.st.trying.take().is_some() {
+                    self.close(true);
+                }
+                util::thread("set wallpaper", move || {
+                    wallpaper::set(&p);
+                });
+            }
             Act::ScreenDay(d) => {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
@@ -511,6 +591,17 @@ impl App {
                 self.st.autostart = crate::install::autostart();
                 self.dirty |= topic::VIEW;
             }
+            Act::WillInstall(on) => {
+                self.st.install = Some(on);
+                self.dirty |= topic::VIEW;
+            }
+            // The other process asks this one to end, which saves everything.
+            Act::Install => {
+                self.close(false);
+                if let Err(e) = crate::install::begin() {
+                    self.say(tr("That did not work"), &e.message());
+                }
+            }
             Act::HoldPreview(on) => {
                 let p = crate::parts::hold_preview();
                 if on {
@@ -536,9 +627,69 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
+            Act::Write(text, there) => self.write(&text, there),
+            Act::Snippet(i) => {
+                let s = i.and_then(|i| self.st.cfg.snippets.list.get(i)).cloned().unwrap_or_default();
+                self.st.snippet = i;
+                self.st.drafts.insert(Field::Word, TextBox::new(&s.key));
+                self.st.drafts.insert(Field::Words, TextBox::new(&s.text));
+                self.set_field(i.map(|_| Field::Word));
+                self.dirty |= topic::VIEW;
+            }
+            Act::SnippetSave => {
+                let (key, text, at) = (self.st.draft(Field::Word).to_string(), self.st.draft(Field::Words).to_string(), self.st.snippet);
+                let mut list = self.st.cfg.snippets.clone();
+                if !list.put(at, &key, &text) {
+                    return self.say(tr("That does not work"), tr("It takes a text, and a new word of two letters or more without spaces"));
+                }
+                self.set(|c| c.snippets = list);
+                { let at = self.keyboard(); self.act(Act::Snippet(None), at) };
+            }
+            Act::SnippetGone => {
+                if let Some(i) = self.st.snippet {
+                    self.set(|c| if i < c.snippets.list.len() { c.snippets.list.remove(i); });
+                }
+                { let at = self.keyboard(); self.act(Act::Snippet(None), at) };
+            }
+            Act::Arrange(spot) => {
+                let to = self.before();
+                self.close(true);
+                self.arrange(to, spot);
+            }
+            Act::CopyFile(p) => {
+                if self.put(&StashKind::Files(vec![p.clone()])) {
+                    self.close(true);
+                    self.say(tr("Copied"), p.rsplit('\\').next().unwrap_or(&p));
+                }
+            }
+            Act::Mix(on) => {
+                if on {
+                    let (h, s, l) = self.st.accent_now.hsl();
+                    self.mix((h, s, l), true);
+                } else {
+                    self.stop_mixing();
+                }
+            }
+            Act::MixPick => {
+                self.mix_from = true;
+                self.close(false);
+                if self.run.hands_off {
+                    // Nobody clicks anywhere in a test.
+                    let (x, y) = self.pointer();
+                    return self.picked(Some((crate::pick::under(x, y), x, y, true)));
+                }
+                crate::pick::colour(&self.link);
+            }
+            Act::MixDone => {
+                if let Some((h, s, l)) = self.st.mix {
+                    let hex = smooth_core::color::Color::from_hsl(h, s, l).hex();
+                    self.set(|c| c.look.take(&hex));
+                    self.stop_mixing();
+                }
+            }
             Act::Update => self.update_now(),
             Act::Quit if self.st.permanent.fixed() => {}
-            Act::Quit => self.quit(),
+            Act::Quit => self.quit("Quit was chosen"),
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();
@@ -654,7 +805,7 @@ impl App {
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {
-        self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
+        self.st.timer = Some(Timer { focus, round: (1, if focus { self.st.cfg.home.focus_rounds } else { 1 }), ..Timer::new(secs) });
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
         if matches!(self.panel(), Some(What::Start | What::Find)) {
@@ -696,6 +847,11 @@ impl App {
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS;
     }
+    fn jots_changed(&mut self) {
+        self.unsaved.jots = true;
+        self.after(Tick::Save, 500);
+        self.dirty |= topic::LISTS;
+    }
     fn events_changed(&mut self) {
         self.unsaved.own = true;
         self.after(Tick::Save, 500);
@@ -721,6 +877,19 @@ impl App {
                 }
             }
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::Jot => {
+                let was = self.st.jot.take().filter(|i| *i < self.st.jots.len());
+                if text.is_empty() {
+                    return self.dirty |= topic::LISTS;
+                }
+                // What was written last is on top.
+                if let Some(i) = was {
+                    self.st.jots.remove(i);
+                }
+                self.st.jots.insert(0, smooth_core::store::Jot { text, at: util::now() });
+                self.jots_changed();
+                clear(self);
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -771,6 +940,12 @@ impl App {
                     });
                 }
             }
+            Field::Colour => {
+                let at = self.keyboard();
+                self.act(Act::MixDone, at);
+            }
+            Field::Word => self.set_field(Some(Field::Words)),
+            Field::Words => { let at = self.keyboard(); self.act(Act::SnippetSave, at) },
             Field::Name | Field::Font | Field::Github => self.set_field(None),
         }
     }
@@ -791,9 +966,31 @@ impl App {
     }
 
     /// The colour under the pointer, and the click that takes it.
+    pub fn arrange(&mut self, window: isize, spot: smooth_platform::wins::Spot) {
+        use smooth_platform::wins;
+        // What is on the bar is a window: the desktop and what is ours are not.
+        let window = wins::root_owner(window);
+        if self.run.hands_off || !self.st.wins.iter().any(|w| w.hwnd == window) {
+            return;
+        }
+        if !wins::arrange(window, spot) {
+            self.say(tr("Windows did not allow it"), "");
+        }
+    }
     pub fn picked(&mut self, p: Option<(smooth_core::color::Color, i32, i32, bool)>) {
         self.shown.picker = None;
         self.dirty |= topic::VIEW;
+        let from = self.mix_from && p.is_none_or(|p| p.3);
+        if from {
+            self.mix_from = false;
+            let at = self.keyboard();
+            self.act(Act::Open(What::Settings(Page::Look)), at);
+            // As it was, if none was taken.
+            if let Some(m) = p.map(|p| p.0.hsl()).or(self.st.mix) {
+                self.mix(m, true);
+            }
+            return;
+        }
         let Some((c, x, y, taken)) = p else { return };
         let hex = c.hex();
         if taken {

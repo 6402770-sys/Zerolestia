@@ -13,7 +13,7 @@ use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
 use smooth_core::{rect, Rect};
-use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
+use smooth_platform::{audio, clipboard, keys, taskbar, util, wallpaper, wins};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -319,6 +319,10 @@ impl App {
         let Some(n) = self.index(win) else { return };
         let hit = self.screens[n].hit(&self.st, x, y).map(|(s, p)| (win, s, p));
         if hit != self.hover {
+            if self.soft {
+                // The page has changed under a pointer that has not moved: nobody has left.
+                self.clicked = Some(self.pointer());
+            }
             return self.point(n, Some((x, y)));
         }
         if let Some((_, slot, place)) = hit {
@@ -385,7 +389,8 @@ impl App {
             return self.open_soft(What::Shot, mon, r);
         }
         if let Some(t) = s.tip.filter(|t| !t.is_empty()) {
-            if self.soft {
+            // What it says of a button of the panel belongs to the panel.
+            if self.soft && slot != Slot::Pop {
                 self.close(false);
             }
             self.shown.tip = Some(Panel { what: What::Tip(t), monitor: mon, from: r, aside: false });
@@ -550,6 +555,9 @@ impl App {
                     return;
                 }
                 let at = At { monitor, slot, from, x, y };
+                if self.soft && matches!(slot, Slot::Pop | Slot::Menu) {
+                    self.clicked = Some((sx, sy));
+                }
                 match button {
                     // Done already, when it was pressed.
                     Button::Left if matches!(spot.act, Act::TimerPick(_)) => {}
@@ -673,6 +681,12 @@ impl App {
                 }
             }
             Slide::Tint => self.set_tint(0.3 + 0.65 * v),
+            Slide::Hue | Slide::Saturation | Slide::Lightness => {
+                if let Some((h, k, l)) = self.st.mix {
+                    // All the way to the right it is not red again.
+                    self.mix(match s { Slide::Hue => (v * 359.0, k, l), Slide::Saturation => (h, v, l), _ => (h, k, v) }, true);
+                }
+            }
             Slide::WorkAreaGap => self.set(|c| c.bar.work_area_gap = (f32::from(Bar::GAP_MAX) * v).round() as u8),
             Slide::EdgeGap => self.set(|c| c.bar.edge_gap = (f32::from(Bar::GAP_MAX) * v).round() as u8),
             Slide::FrameWidth => self.set(|c| {
@@ -768,6 +782,9 @@ impl App {
                 self.volume(steps);
             }
             return;
+        }
+        if slot == Slot::Pop && self.panel() == Some(&What::Start) && crate::views::start::walls(&self.st) {
+            return self.go_through(-delta.signum() as isize);
         }
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
@@ -925,15 +942,108 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
-                (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
+                self.look_up();
                 self.later(Tick::Files, 40);
                 self.dirty |= topic::SEARCH;
+            }
+            Field::Colour => {
+                if let Some(c) = written(self.st.draft(f)) {
+                    self.mix(c.hsl(), false);
+                }
             }
             Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
             _ => {}
         }
+    }
+
+    /// All that can be done with the result that is selected, for the keyboard.
+    pub fn all_actions(&mut self) {
+        let Some(h) = self.st.results.get(self.st.selected) else { return };
+        let menu = match crate::views::start::more(h) {
+            Act::None => Act::Open(What::Menu(Menu::Found(self.st.selected, h.title.clone()))),
+            a => a,
+        };
+        let mut at = self.keyboard();
+        // Under the line it is about.
+        if let Some((n, slot)) = self.front() {
+            let line = |label: &str| label.strip_prefix(h.title.as_str()).is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', ',']));
+            // Of several with this name the one that is selected comes after as many others.
+            let others = self.st.results[..self.st.selected].iter().filter(|o| o.title == h.title).count();
+            let lines: Vec<_> = self.screens[n].surface(slot).map(|s| s.page.order().into_iter().filter(|p| s.page.spot(*p).is_some_and(|s| line(&s.label))).collect()).unwrap_or_default();
+            if let Some(r) = lines.get(others).or(lines.last()).and_then(|p| self.screens[n].spot(slot, *p)).map(|s| s.1) {
+                at = At { monitor: self.screens[n].m.id, slot, from: r, x: r.x + 48.0, y: r.bottom() };
+            }
+        }
+        self.focus_menu = true;
+        self.act(menu, at);
+    }
+    /// The path that is being typed in Start, with the caret behind it.
+    fn at_the_end(&self) -> bool {
+        self.st.field == Some(Field::Search) && self.st.drafts.get(&Field::Search).is_some_and(|t| {
+            let (a, b) = t.selection();
+            a == b && b == t.len() && smooth_platform::files::typed_path(&t.text).is_some()
+        })
+    }
+    fn walk_to(&mut self, path: String) {
+        self.st.drafts.insert(Field::Search, TextBox::new(&path));
+        self.st.selected = 0;
+        self.dirty |= topic::EDIT;
+        self.edited(Field::Search);
+    }
+    /// Into the folder that is selected. False if it is none.
+    fn go_into(&mut self) -> bool {
+        let Some(h) = self.st.results.get(self.st.selected).filter(|h| h.class == smooth_core::class::Class::Folders) else { return false };
+        let IconRef::File(path) = &h.icon else { return false };
+        let to = path.trim_end_matches('\\').to_string() + "\\";
+        if self.st.draft(Field::Search).trim().eq_ignore_ascii_case(&to) {
+            // This is where we are: on to what is in it.
+            self.go_through(1);
+        } else {
+            self.walk_to(to);
+        }
+        true
+    }
+    /// From `C:\Users\me\` to `C:\Users\`. False where a letter is to be deleted, and at the root.
+    fn go_out(&mut self) -> bool {
+        let Some(up) = smooth_platform::files::above(self.st.draft(Field::Search)) else { return false };
+        self.walk_to(up);
+        true
+    }
+
+    /// Go through the results: `by` lines on, no further than the last one.
+    fn go_through(&mut self, by: isize) {
+        let last = self.st.results.len().saturating_sub(1);
+        self.st.selected = if crate::views::start::walls(&self.st) {
+            // The strip goes round.
+            (self.st.selected as isize + by).rem_euclid(last as isize + 1) as usize
+        } else {
+            self.st.selected.saturating_add_signed(by).min(last)
+        };
+        self.reveal = true;
+        self.dirty |= topic::SEARCH;
+        self.try_on();
+    }
+
+    /// Any wallpaper but the one that is there: one of the favourites, if there are some and nothing else is on show.
+    pub fn shuffle(&mut self) {
+        // Nobody can tell in advance what these digits are.
+        let some = |n: usize| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() as usize / 100) % n.max(1);
+        if self.panel() == Some(&What::Start) && crate::views::start::walls(&self.st) {
+            return self.go_through(1 + some(self.st.results.len().saturating_sub(1)) as isize);
+        }
+        self.close(true);
+        let (folder, liked, now) = (self.st.cfg.look.pictures.clone(), self.st.cfg.search.liked.clone(), self.wallpaper_now());
+        util::thread("another wallpaper", move || {
+            let mut all: Vec<String> = wallpaper::choices(&folder, 1000).into_iter().map(|c| c.path).filter(|p| *p != now).collect();
+            if all.iter().any(|p| liked.contains(p)) {
+                all.retain(|p| liked.contains(p));
+            }
+            if let Some(p) = all.get(some(all.len())) {
+                wallpaper::set(p);
+            }
+        });
     }
 
     // The keyboard.
@@ -954,7 +1064,9 @@ impl App {
             return;
         }
         let menu = self.shown.menu.is_some();
-        let searching = matches!(self.panel(), Some(What::Start | What::Find)) && !self.st.draft(Field::Search).trim().is_empty();
+        let list = self.panel() == Some(&What::Start) && self.st.cfg.search.list;
+        let walls = list && crate::views::start::walls(&self.st);
+        let searching = list || matches!(self.panel(), Some(What::Start | What::Find)) && !self.st.draft(Field::Search).trim().is_empty();
         match k {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE if self.panel() == Some(&What::Start) && self.st.folder_edit.is_some() => {
@@ -985,8 +1097,26 @@ impl App {
                 return;
             }
             _ if self.clips_key(k, ctrl) => return,
+            VK_TAB if list && ctrl && !menu => {
+                let all = crate::views::start::classes(&self.st);
+                let at = all.iter().position(|c| *c == self.st.class).unwrap_or(0);
+                return self.show_class(all[(at + if shift { all.len() - 1 } else { 1 }) % all.len()]);
+            }
+            VK_K if ctrl && !shift && !menu && searching => return self.all_actions(),
+            VK_TAB if list && !shift && !menu && self.focus.is_none() && self.go_into() => return,
+            VK_RIGHT if list && !ctrl && !shift && !menu && self.focus.is_none() && self.at_the_end() && self.go_into() => return,
+            VK_BACK if list && !ctrl && !menu && self.focus.is_none() && self.at_the_end() && self.go_out() => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
+            VK_UP | VK_DOWN | VK_LEFT | VK_RIGHT if walls && self.focus.is_none() => return self.go_through(if matches!(k, VK_UP | VK_LEFT) { -1 } else { 1 }),
+            VK_LEFT | VK_RIGHT if list && crate::views::start::grid(&self.st) && self.focus.is_none() => return self.go_through(if k == VK_LEFT { -1 } else { 1 }),
+            VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT if list && self.focus.is_none() => {
+                let row = if crate::views::start::grid(&self.st) { crate::views::clips::COLS as isize } else { 1 };
+                let page = crate::views::clips::PAGE as isize;
+                let (by, at, last) = (match k { VK_UP => -row, VK_DOWN => row, VK_PRIOR => -page * row, _ => page * row }, self.st.selected as isize, self.st.results.len() as isize - 1);
+                // Up and down stay in their column; the last row may be a short one.
+                return if row > 1 && (at + by < 0 || at / row == last / row && by > 0) { } else { self.go_through(by) };
+            }
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {
                 let n = self.st.results.len().min(crate::views::start::ROWS);
                 if self.panel() == Some(&What::Find) {
@@ -1003,7 +1133,7 @@ impl App {
                 if searching {
                     let hit = self.st.results.get(self.st.selected).cloned();
                     if let Some(h) = hit {
-                        let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_) | Act::Run(_, true))).map(|m| m.2.clone());
+                        let admin = h.more.iter().find(|m| ctrl && matches!(m.2, Act::Admin(_) | Act::Run(_, true) | Act::Reveal(_))).map(|m| m.2.clone());
                         self.act(admin.unwrap_or(h.act), self.keyboard());
                     }
                 } else if let Some(f) = self.st.field {
@@ -1171,6 +1301,9 @@ impl App {
                     self.focus_on(n, slot, p);
                 }
             }
+        } else if self.focus_menu && self.shown.menu.is_some() {
+            self.focus_menu = false;
+            self.step(1);
         } else if let Some((w, slot, p)) = self.focus {
             let there = self.index(w).is_some_and(|n| self.screens[n].spot(slot, p).is_some());
             self.show_focus(there.then_some((w, slot, p)));
@@ -1226,6 +1359,14 @@ impl App {
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Dash => toggle(self, What::Dash, false),
+            Key::Arrange(spot) => {
+                let mut to = wins::foreground();
+                // With a panel of ours in front, as where these keys are switched on, it is about the window behind it.
+                if self.screens.iter().any(|s| s.input == to) {
+                    to = if self.before() != 0 { self.before() } else { self.st.active };
+                }
+                self.arrange(to, spot)
+            }
             Key::Quick if self.panel() == Some(&What::Aside) && !self.soft => self.close(true),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Files => self.act(Act::Files, self.keyboard()),
@@ -1562,6 +1703,11 @@ fn answer(open: Option<(&What, isize)>, key: &What, here: isize, any: bool) -> A
     }
 }
 
+/// A click can turn a panel to a page that is smaller, or bring a menu. While the pointer stays where it clicked
+/// nobody has left, even if there is nothing under it any more.
+pub fn just_used(at: Option<(i32, i32)>, now: (i32, i32)) -> bool {
+    at.is_some_and(|(x, y)| (now.0 - x).abs().max((now.1 - y).abs()) < 48)
+}
 fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
     match *origin {
         Some(start) if (at.0 - start.0).abs().max((at.1 - start.1).abs()) <= 4 => false,
@@ -1596,6 +1742,13 @@ mod tests {
         assert_eq!(answer(Some((&home, 1)), &start, 2, true), Answer::Move);
         assert_eq!(answer(Some((&start, 1)), &clips, 1, false), Answer::Open);
         assert_eq!(answer(Some((&clips, 1)), &clips, 2, false), Answer::Move);
+    }
+
+    #[test]
+    fn a_panel_stays_under_a_pointer_that_has_just_clicked() {
+        assert!(!just_used(None, (500, 300)));
+        assert!(just_used(Some((500, 300)), (500, 300)) && just_used(Some((500, 300)), (530, 270)));
+        assert!(!just_used(Some((500, 300)), (560, 300)));
     }
 
     #[test]

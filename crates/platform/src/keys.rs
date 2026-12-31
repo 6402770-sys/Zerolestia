@@ -20,6 +20,8 @@ pub enum Key {
     Quick,
     /// Win+W: the dashboard.
     Dash,
+    /// Win+Alt and something else: put the window in front somewhere.
+    Arrange(crate::wins::Spot),
     /// Win+N: the notifications in the home panel.
     Notifications,
     Tray,
@@ -75,6 +77,7 @@ pub static FILES: AtomicBool = AtomicBool::new(false);
 pub static TASKS: AtomicBool = AtomicBool::new(false);
 pub static FIND: AtomicBool = AtomicBool::new(false);
 pub static DASH: AtomicBool = AtomicBool::new(false);
+pub static ARRANGE: AtomicBool = AtomicBool::new(false);
 /// Our menu on the desktop, and our copying.
 pub static DESK: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
@@ -159,6 +162,7 @@ struct On {
     tasks: bool,
     find: bool,
     dash: bool,
+    arrange: bool,
     switching: bool,
     /// Windows refuses the keys we would slip in. Some games see to that, even while they are minimised. Then the only
     /// way to keep its Start menu closed is not to tell it about Win at all.
@@ -290,7 +294,10 @@ impl Machine {
                     out.mask = std::mem::take(&mut self.alt_kept);
                 }
                 self.alt = alt;
-                if self.win {
+                if self.win && on.arrange {
+                    // More keys may follow, also where Windows does not know that Win is down.
+                    self.with = true;
+                } else if self.win {
                     self.used = true;
                 }
                 return out;
@@ -366,6 +373,13 @@ impl Machine {
                     return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(k) };
                 }
             }
+            // Without Ctrl: AltGr comes with it.
+            if on.arrange && self.alt && !ctrl && !self.shift {
+                if let Some(s) = arranging(v) {
+                    (self.kept, self.alt_kept) = (true, true);
+                    return Verdict { swallow: true, mask: down && !was, key: (down && !was).then_some(Key::Arrange(s)) };
+                }
+            }
             // The other key's down event may have gone to the elevated
             // hook or been consumed by another hotkey handler.
             self.used = true;
@@ -381,6 +395,27 @@ impl Machine {
     }
 }
 
+/// With Win and Alt: where the window goes.
+pub fn arranging(v: VIRTUAL_KEY) -> Option<crate::wins::Spot> {
+    use crate::wins::Spot;
+    Some(match v {
+        VK_LEFT => Spot::Left,
+        VK_RIGHT => Spot::Right,
+        VK_UP => Spot::Top,
+        VK_DOWN => Spot::Bottom,
+        VK_1 => Spot::FirstThird,
+        VK_2 => Spot::MiddleThird,
+        VK_3 => Spot::LastThird,
+        VK_4 => Spot::FirstTwoThirds,
+        VK_5 => Spot::LastTwoThirds,
+        VK_C => Spot::Centre,
+        VK_RETURN => Spot::Full,
+        VK_BACK => Spot::Back,
+        VK_N => Spot::NextScreen,
+        VK_P => Spot::OnTop,
+        _ => return None,
+    })
+}
 /// The shortcuts of Windows that the shell can carry out by itself.
 fn native(v: VIRTUAL_KEY, shift: bool) -> bool {
     if shift {
@@ -394,7 +429,7 @@ thread_local! {
     static STATE: RefCell<(Machine, Option<Post<Key>>)> = RefCell::new((Machine::default(), None));
 }
 
-const OURS: usize = 0x534d_4f4f;
+pub(crate) const OURS: usize = 0x534d_4f4f;
 
 /// False if Windows did not take it.
 fn mask_key() -> bool {
@@ -437,6 +472,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                     tasks: TASKS.load(Relaxed),
                     find: FIND.load(Relaxed),
                     dash: DASH.load(Relaxed),
+                    arrange: ARRANGE.load(Relaxed),
                     switching: SWITCHING.load(Relaxed),
                     // Tried out before it matters: once Windows has seen Win it is too late.
                     deaf: down && matches!(VIRTUAL_KEY(k.vkCode as u16), VK_LWIN | VK_RWIN) && !mask_key(),
@@ -479,6 +515,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 if v.swallow {
                     return LRESULT(1);
                 }
+                crate::typing::note(k, down);
             }
         }
         CallNextHookEx(None, code, w, l)
@@ -572,7 +609,7 @@ impl Key {
             Key::Mute => (12, 0),
             Key::Notifications => (13, 0),
             Key::Sound => (14, 0),
-            Key::DeskNear | Key::DeskMenu(..) | Key::DeskKey | Key::DeskPaste | Key::DeskLook(_) | Key::DeskDismiss => (0, 0), // the desktop is no program with more rights
+            Key::Arrange(_) | Key::DeskNear | Key::DeskMenu(..) | Key::DeskKey | Key::DeskPaste | Key::DeskLook(_) | Key::DeskDismiss => (0, 0), // the desktop is no program with more rights
             Key::Files => (16, 0),
             Key::Tasks => (17, 0),
             Key::Find => (18, 0),
@@ -812,7 +849,7 @@ pub fn stop() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, files: false, tasks: false, find: false, dash: false, switching: false, deaf: false };
+    const ALL: On = On { win_only: false, win: true, alt_tab: true, volume: true, clips: true, notes: true, files: false, tasks: false, find: false, dash: false, arrange: false, switching: false, deaf: false };
     fn run(m: &mut Machine, on: &On, keys: &[(u16, bool)]) -> Vec<Verdict> {
         keys.iter().map(|k| m.step(k.0, k.1, on, 0, false)).collect()
     }
@@ -838,6 +875,34 @@ mod tests {
     const ALT: u16 = VK_LMENU.0;
     const TAB: u16 = VK_TAB.0;
 
+    #[test]
+    fn win_and_alt_arrange_only_when_asked_to_and_never_with_alt_gr() {
+        use crate::wins::Spot;
+        let on = On { arrange: true, ..ALL };
+        let keys = |k: u16| [(LWIN, true), (ALT, true), (k, true), (k, true), (k, false), (ALT, false), (LWIN, false)];
+        for (k, spot) in [(VK_LEFT, Spot::Left), (VK_1, Spot::FirstThird), (VK_RETURN, Spot::Full), (VK_P, Spot::OnTop)] {
+            let v = run(&mut Machine::default(), &on, &keys(k.0));
+            assert_eq!((v[2].key, v[2].swallow), (Some(Key::Arrange(spot)), true));
+            // Held down it happens once, and letting go of Win opens nothing.
+            assert_eq!((v[3].key, v[6].key), (None, None));
+            let v = run(&mut Machine::default(), &ALL, &keys(k.0));
+            assert!(v.iter().all(|v| !matches!(v.key, Some(Key::Arrange(_)))));
+        }
+        // Somebody else keeps Win back, so Windows says that it is not down.
+        let mut m = Machine::default();
+        let v = [(LWIN, true), (ALT, true), (VK_LEFT.0, true), (VK_LEFT.0, false), (VK_UP.0, true)].map(|(k, down)| {
+            m.agree(k, Held { win: false, alt: true, shift: false, ctrl: false }, 100);
+            m.step(k, down, &on, 100, false).key
+        });
+        assert_eq!((v[2], v[4]), (Some(Key::Arrange(Spot::Left)), Some(Key::Arrange(Spot::Top))));
+        // Both alone open nothing.
+        assert!(run(&mut Machine::default(), &on, &[(LWIN, true), (ALT, true), (ALT, false), (LWIN, false)]).iter().all(|v| v.key.is_none()));
+        // AltGr is Ctrl and Alt.
+        let v = run(&mut Machine::default(), &on, &[(LWIN, true), (VK_LCONTROL.0, true), (VK_RMENU.0, true), (VK_1.0, true)]);
+        assert!(!matches!(v[3].key, Some(Key::Arrange(_))));
+        let v = run(&mut Machine::default(), &on, &[(ALT, true), (VK_LEFT.0, true)]);
+        assert_eq!((v[1].key, v[1].swallow), (None, false));
+    }
     #[test]
     fn win_alone_opens_start_and_hides_it_from_windows() {
         let v = run(&mut Machine::default(), &ALL, &[(LWIN, true), (LWIN, true), (LWIN, false)]);
@@ -866,7 +931,7 @@ mod tests {
     }
     #[test]
     fn game_mode_keeps_win_combinations_native() {
-        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, dash: false, switching: false, deaf: false };
+        let on = On { win_only: true, win: false, alt_tab: false, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, dash: false, arrange: false, switching: false, deaf: false };
         for win in [LWIN, VK_RWIN.0] {
             let press = [(win, true), (win, false)];
             assert_eq!(run(&mut Machine::default(), &on, &press)[1], Verdict { swallow: false, mask: true, key: Some(Key::Win) });
@@ -915,7 +980,7 @@ mod tests {
     #[test]
     fn game_switcher_works_with_or_without_start() {
         for win_only in [false, true] {
-            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, dash: false, switching: false, deaf: false };
+            let on = On { win_only, win: false, alt_tab: true, volume: false, clips: false, notes: false, files: false, tasks: false, find: false, dash: false, arrange: false, switching: false, deaf: false };
             let mut m = Machine::default();
             let start = run(&mut m, &on, &[(ALT, true), (TAB, true)]);
             assert_eq!(start[1], Verdict { swallow: true, mask: false, key: Some(Key::Switch(false)) });

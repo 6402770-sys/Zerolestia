@@ -141,6 +141,15 @@ fn shortcut() -> PathBuf {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Zerolestia.lnk")
 }
 
+/// Is this the copy that Installed apps knows of?
+pub fn here() -> bool {
+    exe() == home().join("zerolestia.exe")
+}
+/// Another process does it: this one has to leave first.
+pub fn begin() -> Done {
+    Command::new(exe()).arg("--install").spawn().map(drop).map_err(wrong)
+}
+
 /// Ask the running copy to leave, and wait until its file is free.
 fn stop(file: &Path) -> Done {
     call(Call::Quit);
@@ -161,7 +170,8 @@ pub fn install() -> Done {
     if from != to {
         stop(&to)?;
         std::fs::create_dir_all(home()).map_err(wrong)?;
-        std::fs::copy(&from, &to).map_err(wrong)?;
+        let half = to.with_extension("new");
+        std::fs::copy(&from, &half).and_then(|_| std::fs::rename(&half, &to)).map_err(wrong)?;
     }
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
@@ -181,37 +191,46 @@ pub fn install() -> Done {
     }
     if from != to {
         // From now on Windows starts the installed copy, not the downloaded one.
-        if autostart() {
+        // A test opens it beside the taskbar, and changes nothing about signing in.
+        let test = std::env::var_os("ZEROLESTIA_TEST").is_some();
+        if !test && autostart() {
             start_with_windows(&path)?;
         }
-        Command::new(&to).spawn().map_err(wrong)?;
+        Command::new(&to).args(test.then_some("--try")).spawn().map_err(wrong)?;
     }
     Ok(())
 }
 
 /// Another version runs from the same file now: Installed apps should say so.
 pub fn updated() {
-    if exe() == home().join("zerolestia.exe") && util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_some() {
+    if here() && util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_some() {
         let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     }
 }
 
 /// Undo all of it. Settings and lists are deleted only when the user says so.
 pub fn uninstall() -> Done {
-    let ask = |text: &str, kind| unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(APP), kind | MB_SETFOREGROUND) };
+    // A test answers yes, and leaves alone what belongs to the whole session.
+    let test = std::env::var_os("ZEROLESTIA_TEST").is_some();
+    let ask = |text: &str, kind| match test {
+        true => IDYES,
+        false => unsafe { MessageBoxW(None, &HSTRING::from(text), &HSTRING::from(APP), kind | MB_SETFOREGROUND) },
+    };
     if ask(tr("Remove Zerolestia from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
     let to = home().join("zerolestia.exe");
     call(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
-    crate::parts::give_folders();
-    taskbar::restore();
-    set_autostart(false)?;
-    if crate::permanent::taken() {
+    if !test {
+        crate::parts::give_folders();
+        taskbar::restore();
+        set_autostart(false)?;
+    }
+    if !test && crate::permanent::taken() {
         crate::permanent::ask(false);
     }
-    if keys_file().exists() {
+    if !test && keys_file().exists() {
         util::run(&exe().to_string_lossy(), "--keys-remove", true);
         // Our own file may be about to go.
         std::thread::sleep(Duration::from_secs(2));

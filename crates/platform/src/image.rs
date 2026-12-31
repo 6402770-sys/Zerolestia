@@ -24,6 +24,11 @@ impl Pixels {
         self.bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
     }
     /// Shrink by averaging; used for colour extraction and blurring.
+    /// With its longer side at most that long.
+    fn small(&self, max: u32) -> Pixels {
+        let k = (max as f32 / self.w.max(self.h) as f32).min(1.0);
+        self.shrink(((self.w as f32 * k) as u32).max(1), ((self.h as f32 * k) as u32).max(1))
+    }
     pub fn shrink(&self, w: u32, h: u32) -> Pixels {
         let (w, h) = (w.clamp(1, self.w.max(1)), h.clamp(1, self.h.max(1)));
         let mut out = Vec::with_capacity((w * h * 4) as usize);
@@ -114,6 +119,83 @@ pub fn load(path: &str, max: u32) -> Result<Pixels> {
         }
         let (_, fr) = best.ok_or(Error::from(E_FAIL))?;
         copy_out(&f, &fr.cast()?, max)
+    }
+}
+/// No more pictures than this are kept of one that moves.
+pub const FRAMES: usize = 64;
+/// The pictures of a GIF one after the other, each whole, and for how many milliseconds each is there. Of anything else its only one.
+pub fn moving(path: &str, max: u32) -> Result<Vec<(Pixels, u32)>> {
+    let mut out: Vec<(Pixels, u32)> = vec![];
+    let moves = frames(path, |i, n, canvas, time| {
+        // Of a long one only some of the pictures, each for longer.
+        if i.is_multiple_of(n.div_ceil(FRAMES)) {
+            out.push((canvas.small(max), time));
+        } else if let Some(last) = out.last_mut() {
+            last.1 += time;
+        }
+        true
+    })?;
+    if moves { Ok(out) } else { Ok(vec![(load(path, max)?, 1000)]) }
+}
+/// One picture that stands for the whole. The first of a GIF is often still empty.
+pub fn still(path: &str, max: u32) -> Result<Pixels> {
+    let mut one = None;
+    let moves = frames(path, |i, n, canvas, _| {
+        if i == n / 2 {
+            one = Some(canvas.small(max));
+        }
+        i < n / 2
+    })?;
+    one.filter(|_| moves).map_or_else(|| load(path, max), Ok)
+}
+/// Goes through the pictures of a GIF: which, of how many, the whole picture by then, and its time. Until told to stop; `false` if it is none.
+fn frames(path: &str, mut each_one: impl FnMut(usize, usize, &Pixels, u32) -> bool) -> Result<bool> {
+    unsafe {
+        let f = wic()?;
+        let d = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
+        let n = d.GetFrameCount()?;
+        if n < 2 || d.GetContainerFormat()? != GUID_ContainerFormatGif {
+            return Ok(false);
+        }
+        let ask = |q: &IWICMetadataQueryReader, name: PCWSTR| {
+            let mut v = Default::default();
+            q.GetMetadataByName(name, &mut v).ok()?;
+            u32::try_from(&v).ok()
+        };
+        let whole = d.GetMetadataQueryReader()?;
+        let (w, h) = (ask(&whole, w!("/logscrdesc/Width")).unwrap_or(0), ask(&whole, w!("/logscrdesc/Height")).unwrap_or(0));
+        if w == 0 || h == 0 || w > 4096 || h > 4096 {
+            return Err(E_INVALIDARG.into());
+        }
+        let mut canvas = Pixels { w, h, bgra: vec![0; (w * h * 4) as usize] };
+        for i in 0..n {
+            let fr = d.GetFrame(i)?;
+            let q = fr.GetMetadataQueryReader()?;
+            let at = (ask(&q, w!("/imgdesc/Left")).unwrap_or(0), ask(&q, w!("/imgdesc/Top")).unwrap_or(0));
+            // Browsers do not believe less than 20 ms either.
+            let time = match ask(&q, w!("/grctlext/Delay")).unwrap_or(0) { 0 | 1 => 100, t => t * 10 };
+            let after = ask(&q, w!("/grctlext/Disposal")).unwrap_or(0);
+            let p = copy_out(&f, &fr.cast()?, u32::MAX)?;
+            let before = (after == 3).then(|| canvas.bgra.clone());
+            let each = |canvas: &mut Pixels, put: &dyn Fn(&mut [u8], &[u8])| {
+                for y in 0..p.h.min(h.saturating_sub(at.1)) {
+                    for x in 0..p.w.min(w.saturating_sub(at.0)) {
+                        let (to, from) = ((((y + at.1) * w + x + at.0) * 4) as usize, ((y * p.w + x) * 4) as usize);
+                        put(&mut canvas.bgra[to..to + 4], &p.bgra[from..from + 4]);
+                    }
+                }
+            };
+            each(&mut canvas, &|to, from| if from[3] > 127 { to.copy_from_slice(from) });
+            if !each_one(i as usize, n as usize, &canvas, time) {
+                break;
+            }
+            match (after, before) {
+                (2, _) => each(&mut canvas, &|to, _| to.fill(0)),
+                (3, Some(b)) => canvas.bgra = b,
+                _ => {}
+            }
+        }
+        Ok(true)
     }
 }
 pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {

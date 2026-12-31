@@ -10,6 +10,7 @@ pub mod parts;
 pub mod play;
 pub mod seam;
 pub mod thumbs;
+pub mod verses;
 
 pub use fluid::{Border, Bulge, Fluid, Side, Skin};
 pub use gfx::{Gfx, Layer};

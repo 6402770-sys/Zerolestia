@@ -14,7 +14,7 @@ const LIST: f32 = 186.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.jots, Tab::Jots), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 /// The tab on show; the chosen one may have been switched off.
 fn tab(st: &State) -> Option<Tab> {
@@ -89,6 +89,7 @@ pub fn draw(ui: &mut Ui) {
                 let (name, n) = match t {
                     Tab::Stash => (tr("Stash"), 0),
                     Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
+                    Tab::Jots => (tr("Notes"), 0),
                     Tab::Notes => (tr("Notifications"), st.unread()),
                 };
                 (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
@@ -102,9 +103,14 @@ pub fn draw(ui: &mut Ui) {
             ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
             list.cut_bottom(6.0);
         }
+        if on == Tab::Jots {
+            let hint = if st.jot.is_some() { tr("Change the note") } else { tr("Write a note") };
+            ui.field(list.cut_bottom(36.0), Field::Jot, hint, Some(if st.jot.is_some() { g::EDIT } else { g::ADD }), 13.0);
+            list.cut_bottom(6.0);
+        }
         let rows = rows(st, on);
         // Stays above the list, however far that is scrolled.
-        if on != Tab::Todo && rows > 0 {
+        if !matches!(on, Tab::Todo | Tab::Jots) && rows > 0 {
             let mut top = list.cut_top(28.0);
             list.cut_top(4.0);
             let clear = if on == Tab::Notes { Act::NotesClear } else { Act::StashClear };
@@ -121,6 +127,7 @@ pub fn draw(ui: &mut Ui) {
             match on {
                 Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
                 Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
+                Tab::Jots => ui.empty(list, g::JOT, tr("No notes"), tr("An idea, an address, a number")),
                 Tab::Notes if st.notes_denied => {
                     ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
                     let b = rect(list.cx() - 80.0, list.bottom() - 44.0, 160.0, 32.0);
@@ -165,24 +172,29 @@ pub(super) fn media(ui: &mut Ui, r: Rect) {
     let mut keys = a.cut_bottom(32.0);
     let now = t.now();
     if t.duration > 0.0 {
-        let line = rect(a.x, a.y + 3.0, a.w, 14.0);
-        let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
-        let v = (now / t.duration) as f32;
-        ui.p.fill(bar, 2.0, c.track);
-        ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
-        if t.can_seek {
-            ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
-            let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
-            s.role = Role::Slider;
-            s.glow = None;
-            s.value = v;
-        }
+        seek(ui, rect(a.x, a.y + 3.0, a.w, 14.0), now, t, tint);
         let w = 56.0;
         ui.text(&countdown(now as i64), keys.cut_left(w), 11.5, 400, c.dim);
         ui.right(&countdown(t.duration as i64), keys.cut_right(w), 11.5, 400, c.dim);
     }
     use smooth_platform::media::Cmd;
     transport_keys(ui, keys, t.playing, t.can_prev.then_some(Cmd::Prev), Some(Cmd::Toggle), t.can_next.then_some(Cmd::Next));
+}
+
+/// How far the song is, to be dragged.
+pub(super) fn seek(ui: &mut Ui, line: Rect, now: f64, t: &smooth_platform::media::Track, tint: smooth_core::color::Color) {
+    let c = ui.c;
+    let bar = rect(line.x, line.cy() - 2.0, line.w, 4.0);
+    let v = (now / t.duration) as f32;
+    ui.p.fill(bar, 2.0, c.track);
+    ui.p.fill(rect(bar.x, bar.y, (bar.w * v).max(4.0), 4.0), 2.0, tint);
+    if t.can_seek {
+        ui.p.circle(bar.x + bar.w * v, bar.cy(), 5.0, tint.mix(c.text, 0.3));
+        let s = ui.spot(line, tr("Position"), 0.0, Act::Slide(Slide::Seek));
+        s.role = Role::Slider;
+        s.glow = None;
+        s.value = v;
+    }
 }
 
 pub(super) fn transport_keys(
@@ -271,7 +283,13 @@ fn timer(ui: &mut Ui, r: Rect) {
         a.cut_right(4.0);
         let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
         ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
-        ui.text(if t.focus { tr("Focus: alerts are quiet") } else { tr("Timer") }, a, 12.5, 400, c.dim);
+        let what = match t.round {
+            _ if t.rest => tr("Break").to_string(),
+            (_, 1) if t.focus => tr("Focus: alerts are quiet").to_string(),
+            n if t.focus => session(n),
+            _ => tr("Timer").to_string(),
+        };
+        ui.text(&what, a, 12.5, 400, c.dim);
         return;
     }
     let m = st.cfg.home.focus_minutes;
@@ -293,7 +311,8 @@ fn timer(ui: &mut Ui, r: Rect) {
         return exact(ui, a);
     }
     // One button with the setting of its length at its end.
-    let name = format!("{} {m}", tr("Focus"));
+    let rounds = st.cfg.home.focus_rounds;
+    let name = if rounds > 1 { format!("{} {rounds}×{m}", tr("Focus")) } else { format!("{} {m}", tr("Focus")) };
     let mut focus = a.cut_right((ui.p.measure(&name, 13.0, 600) + 22.0 + 6.0 + 34.0 + 12.0).clamp(136.0, 164.0));
     ui.p.fill(focus, 14.0, c.accent);
     let gear = focus.cut_right(34.0);
@@ -324,6 +343,7 @@ fn rows(st: &State, t: Tab) -> usize {
     match t {
         Tab::Stash => st.stash.items.len(),
         Tab::Todo => st.todos.len(),
+        Tab::Jots => st.jots.len(),
         Tab::Notes => st.notes.len(),
     }
 }
@@ -331,6 +351,7 @@ fn row_height(t: Tab) -> f32 {
     match t {
         Tab::Stash => 46.0,
         Tab::Todo => 36.0,
+        Tab::Jots => 52.0,
         Tab::Notes => 62.0,
     }
 }
@@ -394,6 +415,26 @@ pub fn body(ui: &mut Ui) {
                 r.cut_left(10.0);
                 ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
                 ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
+            }
+        }
+        Tab::Jots => {
+            for (i, j) in st.jots.iter().enumerate() {
+                let mut r = a.cut_top(h).inset(0.0, 2.0);
+                ui.p.fill(r, 12.0, if st.jot == Some(i) { c.raised } else { c.card });
+                ui.spot(r, &format!("{}: {}", tr("Change the note"), j.text), 12.0, Act::JotEdit(i));
+                r.cut_left(12.0);
+                r.cut_right(4.0);
+                ui.icon_button(r.cut_right(28.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::JotDelete(i));
+                ui.icon_button(r.cut_right(28.0).center(26.0, 26.0), g::COPY, tr("Copy"), Act::Copy(j.text.clone()));
+                r.cut_right(6.0);
+                // Two lines of a long one; the rest is there when it is changed.
+                if ui.p.measure(&j.text, 13.0, 400) <= r.w {
+                    ui.text(&j.text, rect(r.x, r.y + 6.0, r.w, 19.0), 13.0, 400, c.text);
+                    ui.text(&ago(st, j.at), rect(r.x, r.y + 25.0, r.w, 16.0), 11.0, 400, c.faint);
+                } else {
+                    let t = Ui::style(12.5, 400, c.text, smooth_compose::Align::Left);
+                    ui.p.text(&j.text, rect(r.x, r.y + 6.0, r.w, 36.0), smooth_compose::TextStyle { wrap: true, ..t });
+                }
             }
         }
         Tab::Notes => notes(ui),

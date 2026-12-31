@@ -280,6 +280,10 @@ pub fn resource_icon(exe: &str, number: i32, px: i32) -> Option<Pixels> {
 }
 /// A small preview of a file: the picture itself, a page, a video frame, or else its icon.
 pub fn preview(path: &str, px: i32) -> Option<Pixels> {
+    // Windows puts folders on white.
+    if std::path::Path::new(path).is_dir() {
+        return icon(path, px);
+    }
     unsafe {
         let f: IShellItemImageFactory = item(path).ok()?.cast().ok()?;
         let b = f.GetImage(SIZE { cx: px, cy: px }, SIIGBF_RESIZETOFIT).ok()?;
@@ -490,6 +494,10 @@ impl Drop for Source {
     }
 }
 
+/// Where Windows puts screenshots.
+pub fn screenshots() -> Option<PathBuf> {
+    known_dir(&FOLDERID_Screenshots)
+}
 fn known_dir(id: &GUID) -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None).ok().map(take).filter(|p| !p.is_empty()).map(PathBuf::from) }
 }

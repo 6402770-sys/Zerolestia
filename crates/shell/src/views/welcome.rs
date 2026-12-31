@@ -6,7 +6,7 @@ use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
-pub const SIZE: (f32, f32) = (520.0, 400.0);
+pub const SIZE: (f32, f32) = (520.0, 432.0);
 
 pub fn draw(ui: &mut Ui, step: u8) {
     let (st, c) = (ui.st, ui.c);
@@ -23,7 +23,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
             a.cut_top(62.0);
             ui.text(&tr("This is {}").replace("{}", smooth_core::APP), a.cut_top(36.0), 26.0, 600, c.text);
             a.cut_top(6.0);
-            let h = ui.para(tr("A floating bar instead of the taskbar, and one pill in the middle that turns into whatever you need: music, search, notes, a timer."), a, 14.0, c.dim);
+            let h = ui.para(tr("A frame around the screen. The bar, Start and every panel flow out of it, and go back when you are done."), a, 14.0, c.dim);
             a.cut_top(h + 20.0);
             for (gl, t) in [
                 (g::KEYBOARD, tr("The Windows key opens Start and search")),
@@ -58,7 +58,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
             head(ui, &mut a, tr("How deep should it go?"), tr("Everything here can be undone with one click."));
             let g = &st.cfg.general;
             type Row<'a> = (&'a str, &'a str, bool, Act);
-            let rows: [Row; 3] = [
+            let mut rows: Vec<Row> = vec![
                 (tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), g.replace_taskbar, Act::Set(Rc::new(|c| c.general.replace_taskbar ^= true))),
                 (tr("Windows key and Alt+Tab"), tr("Open Start and the window switcher from here"), g.win_key && g.alt_tab, {
                     let on = !(g.win_key && g.alt_tab);
@@ -66,6 +66,9 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 }),
                 (tr("Start with Windows"), tr("Be there right after signing in"), st.autostart, Act::Autostart(!st.autostart)),
             ];
+            if let Some(on) = st.install {
+                rows.push((tr("Install on this computer"), tr("A place among your programs, and a way to remove it"), on, Act::WillInstall(!on)));
+            }
             for (t, s, on, act) in rows {
                 let r = a.cut_top(60.0).inset(0.0, 4.0);
                 ui.card(r);
@@ -76,7 +79,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 ui.toggle(r, pad, 16.0, on, t, act);
             }
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
-            ui.button(next, None, tr("Start"), Kind::Primary, Act::Close);
+            ui.button(next, None, tr("Get started"), Kind::Primary, if st.install == Some(true) { Act::Install } else { Act::Close });
         }
     }
 }
@@ -85,11 +88,26 @@ fn head(ui: &mut Ui, a: &mut Rect, title: &str, sub: &str) {
     ui.text(sub, a.cut_top(24.0), 13.5, 400, ui.c.dim);
     a.cut_top(18.0);
 }
-/// The mark of the app: four drops around a point.
+/// The mark of the app: a sphere with a tide in it, and the moon that moves it.
 pub fn mark(ui: &Ui, r: Rect) {
     let c = ui.c;
-    let (s, gap) = (r.w * 0.46, r.w * 0.08);
-    for (i, col) in [c.accent, c.accent.mix(c.text, 0.55), c.accent.mix(c.text, 0.55), c.accent].into_iter().enumerate() {
-        ui.p.fill(rect(r.x + (i % 2) as f32 * (s + gap), r.y + (i / 2) as f32 * (s + gap), s, s), s * 0.38, col);
-    }
+    let (x, y, q) = (r.cx(), r.cy(), r.w.min(r.h) / 2.0);
+    // Along the water from rim to rim, and back along the bottom of the sphere.
+    let tide = |level: f32, swing: f32, turn: f32| -> Vec<(f32, f32)> {
+        const N: usize = 28;
+        let q = q * 0.97;
+        // At the last point the sine is a hair below nought.
+        let at = |i: usize| {
+            let (s, c) = (i as f32 / N as f32 * std::f32::consts::PI).sin_cos();
+            (s.max(0.0), c)
+        };
+        let water = (0..=N).map(at).map(|(edge, a)| (x - a * q, y + (level + swing * (turn - a * 2.84).sin()).clamp(-edge, edge) * q));
+        water.chain((0..=N).rev().map(at).map(|(edge, a)| (x - a * q, y + edge * q))).collect()
+    };
+    ui.p.circle(x, y, q, c.accent.alpha(0.16));
+    ui.p.circle(x + q * 0.30, y - q * 0.50, q * 0.24, c.text);
+    ui.p.polygon(&tide(-0.045, 0.167, 2.5), 0.01, c.accent.alpha(0.45));
+    ui.p.polygon(&tide(0.227, 0.212, 0.0), 0.01, c.accent);
+    let w = q * 0.13;
+    ui.p.stroke(rect(x - q, y - q, q * 2.0, q * 2.0).inset(w / 2.0, w / 2.0), q - w / 2.0, w, c.accent);
 }

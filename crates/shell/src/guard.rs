@@ -41,6 +41,10 @@ pub fn watch(pid: u32) {
         let _ = CloseHandle(p);
         (code, util::now() - started)
     };
+    crate::diary::note(&match code {
+        (PANIC, s) => format!("it broke after {s} s; crash.txt says where"),
+        (c, s) => format!("ended after {s} s with code {c:#x}"),
+    });
     // The next copy may be there already. It looks after the taskbar itself.
     if !running() {
         crate::parts::give_folders();

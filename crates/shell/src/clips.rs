@@ -25,6 +25,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 /// On its way to where the user was writing.
 pub struct Pasting {
     what: Option<StashKind>,
+    /// Written letter by letter instead: what was copied stays what it is.
+    words: Option<String>,
+    went: bool,
     to: isize,
     since: Instant,
     /// Since when that window has the keyboard.
@@ -126,7 +129,7 @@ impl App {
     /// Large pictures come in one by one while somebody goes through the list.
     pub fn thin_out(&mut self) {
         let shot = self.st.shot.and_then(|s| Some(format!("{BIG}{}", self.st.stash.get(s.id)?.face()?)));
-        let open = matches!(self.panel(), Some(What::Clips | What::Shot));
+        let open = matches!(self.panel(), Some(What::Clips | What::Shot | What::Start));
         let mut icons = self.st.icons.borrow_mut();
         let n = icons.keys().filter(|k| k.starts_with(BIG)).count();
         if !open && n > 0 || n > LARGE {
@@ -165,11 +168,20 @@ impl App {
     }
     /// The pointer has moved: what it is on is selected.
     pub fn point_clip(&mut self) {
-        if self.panel() != Some(&What::Clips) || self.shown.menu.is_some() {
+        let start = self.lists() && !crate::views::start::walls(&self.st);
+        if self.panel() != Some(&What::Clips) && !start || self.shown.menu.is_some() {
             return;
         }
         let Some((h, slot, Some(place @ Place::Body(_)))) = self.hover else { return };
-        let Some(Act::Paste(id)) = self.screens.iter().find(|s| s.input == h).and_then(|s| s.spot(slot, place)).map(|(s, _)| s.act.clone()) else { return };
+        let act = self.screens.iter().find(|s| s.input == h).and_then(|s| s.spot(slot, place)).map(|(s, _)| s.act.clone());
+        if let Some(Act::Result(i)) = act.as_ref().filter(|_| start) {
+            if *i != self.st.selected {
+                self.st.selected = *i;
+                self.dirty |= topic::SEARCH;
+            }
+            return;
+        }
+        let Some(Act::Paste(id)) = act else { return };
         if let Some(i) = self.st.clips.iter().position(|c| *c == id).filter(|i| *i != self.st.selected) {
             self.st.selected = i;
             self.dirty |= topic::VIEW;
@@ -226,7 +238,7 @@ impl App {
     // Using it.
 
     /// Put it on the clipboard, if it is still there.
-    fn put(&mut self, k: &StashKind) -> bool {
+    pub fn put(&mut self, k: &StashKind) -> bool {
         // Automatic checks leave the user's clipboard alone.
         if self.run.hands_off {
             return true;
@@ -255,29 +267,45 @@ impl App {
     /// Copy it, go back to the window the user was in, and press Ctrl+V there.
     pub fn paste(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
-        let to = self.before();
-        // Windows does not pass keys on to a program that may do more than we may.
-        let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
-        if blocked || self.run.hands_off {
-            return self.copy_item(id);
-        }
+        let Some(to) = self.takes_keys() else { return self.copy_item(id) };
         // Moving up is for when nobody is looking any more.
         self.close(false);
         self.keep(k.clone());
-        self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
+        self.pasting = Some(Pasting { what: Some(k), words: None, went: false, to, since: Instant::now(), there: None });
+        self.later(Tick::Paste, 0);
+    }
+    /// The window the user was in, if it takes keys from us.
+    fn takes_keys(&self) -> Option<isize> {
+        let to = self.before();
+        // Windows does not pass keys on to a program that may do more than we may.
+        let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
+        (!blocked && !self.run.hands_off).then_some(to)
+    }
+    /// Go back to the window the user was in and write a snippet there.
+    pub fn write(&mut self, text: &str, there: bool) {
+        let text = smooth_platform::typing::ready(text);
+        let Some(to) = self.takes_keys().filter(|_| there) else {
+            { let at = self.keyboard(); self.act(Act::Copy(text), at) };
+            return;
+        };
+        self.close(false);
+        self.pasting = Some(Pasting { what: None, words: Some(text), went: false, to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
     }
     /// The next step on the way. It waits for the keys that chose it to be released: an Enter that is
     /// still down would repeat in the other window, and in a chat that sends the message.
     pub fn go_on_pasting(&mut self) {
         let Some(mut p) = self.pasting.take() else { return };
-        if let Some(k) = p.what.take() {
-            if !self.put(&k) {
+        if !std::mem::replace(&mut p.went, true) {
+            if p.what.take().is_some_and(|k| !self.put(&k)) {
                 return;
             }
             wins::activate(p.to);
         }
         if p.since.elapsed() > Duration::from_secs(3) || !wins::exists(p.to) {
+            if p.words.is_some_and(|t| !self.copy(&t)) {
+                return;
+            }
             return self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));
         }
         if wins::foreground() != p.to {
@@ -285,7 +313,10 @@ impl App {
         } else if !keys::busy() {
             // The window needs a moment to give the keyboard to the field that had it.
             if p.there.get_or_insert_with(Instant::now).elapsed() >= Duration::from_millis(30) {
-                return keys::paste();
+                return match p.words {
+                    Some(t) => smooth_platform::typing::write(&t),
+                    None => keys::paste(),
+                };
             }
         }
         self.pasting = Some(p);

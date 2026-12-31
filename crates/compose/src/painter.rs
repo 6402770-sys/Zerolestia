@@ -205,6 +205,43 @@ impl Bitmap {
         assert_eq!(words.len(),w as usize*h as usize);
         Rc::new(Bitmap { w,h,data:RefCell::new(Data::Words(words)),gpu:RefCell::new(None) })
     }
+    /// Only its colours, small and without any detail: to be drawn large behind something.
+    pub fn haze(&self) -> Option<Rc<Bitmap>> {
+        const N: usize = 48;
+        let (w, h) = (self.w as usize, self.h as usize);
+        self.with(|px| {
+            let mut out = vec![255u8; N * N * 4];
+            for c in 0..3 {
+                let mut one = vec![0u8; N * N];
+                for (i, o) in one.iter_mut().enumerate() {
+                    // The middle of a square, as it is drawn as well.
+                    let side = w.min(h);
+                    let span = |i: usize, all: usize| ((all - side) / 2 + i * side / N, (all - side) / 2 + ((i + 1) * side / N).max(i * side / N + 1));
+                    let ((x0, x1), (y0, y1)) = (span(i % N, w), span(i / N, h));
+                    let (mut sum, mut n) = (0u32, 0);
+                    for y in y0..y1.min(h) {
+                        for x in x0..x1.min(w) {
+                            sum += px[(y * w + x) * 4 + c] as u32;
+                            n += 1;
+                        }
+                    }
+                    *o = (sum / n.max(1)) as u8;
+                }
+                // Outside counts as nothing, so the sides are repeated first.
+                const M: usize = N * 2;
+                let mut wide = vec![0u8; M * M];
+                for (i, o) in wide.iter_mut().enumerate() {
+                    let at = |v: usize| v.saturating_sub(N / 2).min(N - 1);
+                    *o = one[at(i / M) * N + at(i % M)];
+                }
+                crate::verses::blur(&mut wide, M, M, 5.0);
+                for i in 0..N * N {
+                    out[i * 4 + c] = wide[(i / N + N / 2) * M + i % N + N / 2];
+                }
+            }
+            Bitmap::new(N as u32, N as u32, out)
+        })
+    }
     /// Take less memory until it is uploaded again. Loses nothing, and costs something only the first time.
     pub fn pack(&self) {
         let mut data = self.data.borrow_mut();

@@ -5,7 +5,7 @@ use crate::ui::*;
 use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
-use smooth_core::color::{rgb, Color, Palette};
+use smooth_core::color::{rgb, Color};
 use smooth_core::config::{Agents, Config, Island};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
@@ -104,9 +104,66 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.tab = Tab::Notes;
             What::Home
         }
-        "start" => What::Start,
+        "start" => {
+            st.results = crate::search::listed(st, "");
+            What::Start
+        }
+        "start-search" | "start-pictures" => {
+            let file = |name: &str| crate::search::file_hit(&os::files::Hit { name: name.into(), path: format!(r"C:\Windows\{name}"), folder: !name.contains('.') });
+            st.drafts.insert(Field::Search, TextBox::new("win"));
+            st.field = Some(Field::Search);
+            if name == "start-pictures" {
+                st.class = smooth_core::class::Class::Pictures;
+            }
+            st.found = ["win.ini", "winsxs", "windows.txt", "window.png", "winter.jpg", "windmill.png", "wind.png", "winner.png", "wind.mp4", "wind of change.mp3", "winhlp32.exe"].map(file).to_vec();
+            st.results = crate::search::listed(st, "win");
+            What::Start
+        }
+        "start-tiles" => {
+            st.cfg.search.list = false;
+            What::Start
+        }
+        "start-commands" | "start-walls" => {
+            st.drafts.insert(Field::Search, TextBox::new(if name == "start-walls" { ">wallpaper " } else { ">" }));
+            st.field = Some(Field::Search);
+            st.results = crate::search::results(st, st.draft(Field::Search));
+            st.selected = if name == "start-walls" { 2 } else { 0 };
+            What::Start
+        }
         "dash" => What::Dash,
+        "dash-music" => {
+            st.board = Board::Music;
+            What::Dash
+        }
+        "dash-words" => {
+            st.board = Board::Music;
+            st.cfg.feeds.lyrics = true;
+            let lines = ["Lights are low", "The harbour sleeps", "", "And I am on my way", "Over the northern water", "Till the morning finds the bay", "Hold the line"];
+            let now = st.track.as_ref().map_or(0.0, |t| t.now());
+            let text: String = lines.iter().enumerate().map(|(i, l)| { let t = (now + (i as f64 - 3.0) * 4.0 - 1.0).max(0.0); format!("[{:02}:{:05.2}]{l}\n", t as u32 / 60, t % 60.0) }).collect();
+            let lines = smooth_core::lyrics::read(&text);
+            if let Some(song) = st.song() {
+                st.words.insert(song, Some(std::rc::Rc::new(lines)));
+            }
+            What::Dash
+        }
+        "dash-load" => {
+            st.board = Board::Load;
+            What::Dash
+        }
+        "dash-sky" => {
+            st.board = Board::Sky;
+            What::Dash
+        }
         "aside" => What::Aside,
+        "off" => What::Power,
+        "gauge" => What::Gauge,
+        "note" => {
+            let body = "Are we still meeting at six? I will bring the drawings, and Ben wants to come too if there is a chair left.";
+            let note = os::notify::Note { id: 7, app: "Messages".into(), title: "Mia Novak".into(), body: body.into(), at: st.now, aumid: String::new(), face: None, link: None };
+            st.toast = Some(Toast { note, until: std::time::Instant::now() + std::time::Duration::from_secs(60), to: To::Sender });
+            What::Note
+        }
         "find" => {
             st.field = Some(Field::Search);
             What::Find
@@ -158,6 +215,12 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "quick-updates" => What::Quick(Quick::Updates),
+        "menu-bin" => What::Menu(Menu::Bin),
+        "home-jots" => {
+            st.tab = Tab::Jots;
+            What::Home
+        }
         "quick-display" => { st.screens.clear(); What::Quick(Quick::Main) },
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
@@ -220,7 +283,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
-        "welcome2" => What::Welcome(2),
+        "welcome2" => {
+            st.install = Some(true);
+            What::Welcome(2)
+        }
         _ => match name.split_once('-') {
             Some(("settings", "permanent")) => {
                 st.permanent = crate::state::Permanent { on: true, ..Default::default() };
@@ -229,6 +295,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("menu", "permanent")) => {
                 st.permanent = crate::state::Permanent { on: true, active: true, ..Default::default() };
                 What::Menu(Menu::Bar)
+            }
+            // While one of them is changed.
+            Some(("settings", "snippets")) => {
+                for (key, text) in [(";mail", "someone@example.com"), (";bye", "See you,{enter}Me"), (";now", "{date} {time}")] {
+                    st.cfg.snippets.put(None, key, text);
+                }
+                st.snippet = Some(1);
+                st.drafts.insert(Field::Word, TextBox::new(";bye"));
+                st.drafts.insert(Field::Words, TextBox::new("See you,{enter}Me"));
+                What::Settings(Page::Snippets)
+            }
+            Some(("settings", "mix")) => {
+                st.cfg.look.colours = ["#ff7a45", "#3b0d99", "#e8e2d0", "#18d6c3"].map(String::from).to_vec();
+                st.cfg.look.accent = "#ff7a45".into();
+                st.mix = Some((262.0, 0.7, 0.62));
+                st.drafts.insert(Field::Colour, TextBox::new("#9a5ae2"));
+                What::Settings(Page::Look)
             }
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
@@ -243,7 +326,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
                     "volume" => st.volume_until = Some(soon),
-                    "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),
+                    "timer" => st.timer = Some(Timer { ends: Instant::now() + Duration::from_secs(1112), focus: true, round: (2, 4), ..Timer::new(1500) }),
                     _ => {}
                 }
                 st.cfg.alerts.agents = Agents::All;
@@ -318,7 +401,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
         let number = value.parse::<f32>().ok();
         match (name, number) {
             ("pill-volume", Some(v)) => st.sound.volume = v,
-            ("pill-timer", Some(v)) => st.timer = Some(Timer { total: 600, ends: Instant::now(), paused: None, focus: false }).map(|t| Timer { ends: t.ends + Duration::from_secs_f32(v), ..t }),
+            ("pill-timer", Some(v)) => st.timer = Some(Timer { ends: Instant::now(), ..Timer::new(600) }).map(|t| Timer { ends: t.ends + Duration::from_secs_f32(v), ..t }),
             ("switcher", Some(v)) => {
                 st.selected = v as usize;
                 st.switch.truncate(6);
@@ -412,15 +495,27 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         views::draw(&mut ui, w);
         out = ui.out;
         if let Some((r, q)) = out.ring {
-            p.stroke(r, q, 2.0, st.pal.accent);
+            mark(p, st, r, q, out.marker);
         }
         for s in &out.sprites {
-            draw_sprite(p, &st.pal, &s.draw, s.r);
+            let part = if let Drawn::Photo(_, _, part) = s.draw { part } else { 1.0 };
+            draw_sprite(p, &st.pal, &s.draw, s.r.center(s.r.w * part, s.r.h * part));
         }
         if let Some((r, c)) = out.wave {
             for i in 0..5 {
                 let h = r.h * [0.45, 0.8, 1.0, 0.6, 0.3][i];
                 p.fill(rect(r.x + i as f32 * 5.6, r.cy() - h / 2.0, 3.4, h), 1.7, c);
+            }
+        }
+        if let Some((r, inner, c)) = out.halo {
+            for i in 0..48 {
+                let (sin, cos) = ((i as f32 + 0.5) / 48.0 * std::f32::consts::TAU).sin_cos();
+                let far = inner + 6.0 + (r.h / 2.0 - inner - 8.0) * (0.35 + 0.3 * (i as f32 * 1.7).sin());
+                let mut at = inner + 4.0;
+                while at < far {
+                    p.circle(r.cx() + at * cos, r.cy() + at * sin, 2.4, c);
+                    at += 1.5;
+                }
             }
         }
         if let Some((r, t, s)) = &out.marquee {
@@ -434,12 +529,12 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
         }
         if let Some((r, h)) = out.body {
             p.clip(r);
-            p.inner(rect(r.x, r.y, r.w, h), |p| {
+            p.inner(rect(r.x, r.y - out.follow.unwrap_or(0.0), r.w, h), |p| {
                 let mut ui = Ui::new(p, st, ctx);
                 views::body(&mut ui, w);
                 let o = ui.out;
                 if let Some((r, q)) = o.ring {
-                    p.stroke(r, q, 2.0, st.pal.accent);
+                    mark(p, st, r, q, o.marker);
                 }
                 if let Some(c) = o.caret {
                     p.fill(c, 0.8, st.pal.accent);
@@ -494,6 +589,12 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
 }
 
 /// A made-up day, so that every view has something to show.
+fn mark(p: &Painter, st: &State, r: Rect, q: f32, full: Option<Color>) {
+    match full {
+        Some(c) => p.fill(r, q, c),
+        None => p.stroke(r, q, 2.0, st.pal.accent),
+    }
+}
 fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
@@ -505,6 +606,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();
+    st.me = Me { face: None, system: "Windows 11 25H2".into(), computer: "ADA-PC".into(), threads: 16, since: st.now - 4980 };
     let picture = match wall {
         Some(f) => os::image::load(f, if accent.is_some() { 4096 } else { 480 }).ok(),
         None => None,
@@ -526,7 +628,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
         st.wallpaper = Some(Bitmap::new(p.w, p.h, p.bgra));
     }
-    st.pal = Palette::new(dark, st.accent, st.cfg.look.tint);
+    st.pal = palette(&st.cfg.look, dark, st.accent);
     let app = |id: &str, name: &str, t: &str| os::apps::App { id: id.into(), name: name.into(), target: t.into(), ..Default::default() };
     st.apps = vec![
         app("Microsoft.Windows.Explorer", "Explorer", ""),
@@ -593,6 +695,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let dev = |id: &str, name: &str, h| os::audio::Device { id: id.into(), name: name.into(), headphones: h };
     let ses = |exe: &str, volume, muted| os::audio::Session { exe: exe.into(), volume, muted, playing: true };
     st.sound = os::audio::Sound {
+        mic_off: Some(false),
         volume: 0.62,
         muted: false,
         device: "a".into(),
@@ -621,7 +724,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
+    st.stats = os::stats::Stats { inside: Some(inside()), cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4, gpu: Some(os::gpu::Gpu { load: 0.12, heat: Some(54.0) }) };
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
@@ -653,6 +756,10 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         st.stash.push(k, utc - t, None);
     }
     st.stash.items[1].pinned = true;
+    st.jots = [("Paint for the kitchen: warm white, two tins", 400), ("The code of the gate is on the back of the card Ben gave me last summer, ask him if it still works before the guests come", 9000)].iter().map(|j| smooth_core::store::Jot { text: j.0.into(), at: utc - j.1 }).collect();
+    st.bin = Some((23, 1_340_000_000));
+    let up = |name: &str, id: &str, now: &str, next: &str| smooth_core::updates::Update { name: name.into(), id: id.into(), now: now.into(), next: next.into(), from: smooth_core::updates::From::Winget };
+    st.programs = Programs::Found(vec![up("Blender", "BlenderFoundation.Blender", "5.2.6", "5.3.1"), up("GitHub CLI", "GitHub.cli", "2.106.1", "2.108.0"), up("Microsoft Visual Studio Code (User)", "Microsoft.VisualStudioCode", "1.150.0", "1.151.1"), up("OBS Studio", "OBSProject.OBSStudio", "33.0.3", "33.1.0")]);
     st.todos = [("Send the invoice", false), ("Water the plants", false), ("Book train tickets", true)].iter().map(|t| Todo { text: t.0.into(), done: t.1, day }).collect();
     let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
@@ -666,6 +773,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         day: true,
         hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
         days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
+        today: smooth_core::feeds::SkyToday { uv: Some(5.2), rain: Some(35.0), sunrise: Some(5 * 60 + 41), sunset: Some(20 * 60 + 9) },
     });
     st.github = (0..200).map(|i| (day.add(i - 199), [0, 2, 1, 3, 4, 0, 1][(i * i) as usize % 7], (i * i) as u32 % 7 * 2)).map(|(d, l, n)| (d, l, if l == 0 { 0 } else { n.max(1) })).collect();
     for d in 0..7 {
@@ -674,9 +782,21 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         }
     }
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
-    st.wallpapers = os::wallpaper::choices(12);
+    st.wallpapers = os::wallpaper::choices(r"C:\Windows\Web\Wallpaper\ThemeA", 12);
     st.towns = vec![];
     st
+}
+
+fn inside() -> os::hard::Inside {
+    let drive = |name: &str, letters: &str, free: u64, total: u64, heat: f32, health: f32| os::hard::Drive { name: name.into(), letters: letters.into(), free: free << 30, total: total << 30, read: 48e6, write: 3.2e6, heat: Some(heat), health: Some(health) };
+    os::hard::Inside {
+        cpu: "AMD Ryzen 7 9800X3D".into(),
+        cores: 8,
+        clock: Some(4831.0),
+        gpu: "NVIDIA GeForce RTX 5080".into(),
+        gpu_memory: Some((5 << 30, 16 << 30)),
+        drives: vec![drive("Samsung SSD 990 PRO 1TB", "C", 296, 953, 44.0, 0.98), drive("WD Blue SN580 2TB", "D", 1100, 1863, 38.0, 0.91)],
+    }
 }
 
 #[cfg(test)]
@@ -691,11 +811,13 @@ mod tests {
         };
         let gfx = Gfx::new().unwrap();
         let sh = &gfx.shared;
-        let mut names: Vec<String> = "dash aside home home-exact month notes start search search:file code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-agent pill-shot pill-code pill-timer pill-music"
+        let mut names: Vec<String> = "dash dash-music dash-load aside off gauge note home home-exact month notes start start-tiles start-commands start-walls start-search start-pictures search search:file code clips clips-pictures clips-search shot switcher windows media-preview quick tray-quick tray-pins wifi bluetooth mixer sound power weather menu menu-language menu-start menu-uninstall welcome0 welcome1 welcome2 pill-toast pill-agent pill-shot pill-code pill-timer pill-music"
             .split(' ')
             .map(String::from)
             .collect();
         names.extend(Page::ALL.iter().map(|p| format!("settings-{p:?}").to_lowercase()));
+        names.push("settings-mix".into());
+        names.push("settings-snippets".into());
         names.extend(Island::ALL.iter().map(|i| format!("widget-{i:?}").to_lowercase()));
         let mut bad = vec![];
         for full in &names {

@@ -65,6 +65,14 @@ pub struct Todo {
     pub day: Date,
 }
 
+/// Something jotted down.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Jot {
+    pub text: String,
+    /// UTC seconds of the last change.
+    pub at: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OwnEvent {
     pub title: String,

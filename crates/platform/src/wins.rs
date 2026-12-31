@@ -410,10 +410,206 @@ fn step(now: Option<Place>, dir: i32, up: bool) -> Move {
         (None, d) => Move::To(Place { right: d > 0, part: None }),
     }
 }
+/// Where windows were before they were put somewhere.
+static BEFORE: std::sync::Mutex<Vec<(isize, RECT)>> = std::sync::Mutex::new(vec![]);
+
+/// Where a window can be sent at once, by its name or by keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Left,
+    Right,
+    Top,
+    Bottom,
+    FirstThird,
+    MiddleThird,
+    LastThird,
+    FirstTwoThirds,
+    LastTwoThirds,
+    Centre,
+    Full,
+    /// Where it was before all of that.
+    Back,
+    NextScreen,
+    /// Above all others, or no longer.
+    OnTop,
+}
+impl Spot {
+    pub const ALL: [Spot; 14] = [Spot::Left, Spot::Right, Spot::Top, Spot::Bottom, Spot::FirstThird, Spot::MiddleThird, Spot::LastThird, Spot::FirstTwoThirds, Spot::LastTwoThirds, Spot::Centre, Spot::Full, Spot::Back, Spot::NextScreen, Spot::OnTop];
+    /// The part of the screen it stands for, in sixths: left, top, right, bottom.
+    fn part(self) -> Option<[i32; 4]> {
+        Some(match self {
+            Spot::Left => [0, 0, 3, 6],
+            Spot::Right => [3, 0, 6, 6],
+            Spot::Top => [0, 0, 6, 3],
+            Spot::Bottom => [0, 3, 6, 6],
+            Spot::FirstThird => [0, 0, 2, 6],
+            Spot::MiddleThird => [2, 0, 4, 6],
+            Spot::LastThird => [4, 0, 6, 6],
+            Spot::FirstTwoThirds => [0, 0, 4, 6],
+            Spot::LastTwoThirds => [2, 0, 6, 6],
+            _ => return None,
+        })
+    }
+}
+fn part_of(w: RECT, [l, t, r, b]: [i32; 4]) -> RECT {
+    let (x, y) = (|n: i32| w.left + (w.right - w.left) * n / 6, |n: i32| w.top + (w.bottom - w.top) * n / 6);
+    RECT { left: x(l), top: y(t), right: x(r), bottom: y(b) }
+}
+/// As large as it is, but no larger than there is room for.
+fn centred(w: RECT, r: RECT) -> RECT {
+    let (wide, high) = ((r.right - r.left).min(w.right - w.left), (r.bottom - r.top).min(w.bottom - w.top));
+    let (left, top) = ((w.left + w.right - wide) / 2, (w.top + w.bottom - high) / 2);
+    RECT { left, top, right: left + wide, bottom: top + high }
+}
+/// The same place on another screen: what filled a half fills a half there.
+fn moved(from: RECT, to: RECT, r: RECT) -> RECT {
+    let x = |v: i32| to.left + ((v - from.left) as i64 * (to.right - to.left) as i64 / (from.right - from.left).max(1) as i64) as i32;
+    let y = |v: i32| to.top + ((v - from.top) as i64 * (to.bottom - to.top) as i64 / (from.bottom - from.top).max(1) as i64) as i32;
+    RECT { left: x(r.left), top: y(r.top), right: x(r.right), bottom: y(r.bottom) }
+}
+/// False if Windows does not allow it, as for a program that runs as administrator.
+pub fn arrange(h: isize, spot: Spot) -> bool {
+    unsafe {
+        let w = hwnd(h);
+        if !IsWindow(Some(w)).as_bool() || matches!(class(w).as_str(), "Progman" | "WorkerW") {
+            return true;
+        }
+        if elevated(pid(w)) {
+            return false;
+        }
+        let style = GetWindowLongW(w, GWL_STYLE) as u32;
+        let has = |s: u32| style & s != 0;
+        let zoomed = IsZoomed(w).as_bool();
+        let work = |m: HMONITOR| {
+            let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            GetMonitorInfoW(m, &mut i).as_bool().then_some(i.rcWork)
+        };
+        match spot {
+            Spot::OnTop => {
+                let on = GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
+                return SetWindowPos(w, Some(if on { HWND_NOTOPMOST } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE).is_ok();
+            }
+            Spot::Full => {
+                if has(WS_MAXIMIZEBOX.0) {
+                    let _ = ShowWindowAsync(w, SW_MAXIMIZE);
+                }
+                return true;
+            }
+            _ => {}
+        }
+        if zoomed {
+            let _ = ShowWindow(w, SW_RESTORE);
+            if spot == Spot::Back {
+                return true;
+            }
+        }
+        let (mut r, mut seen) = (RECT::default(), RECT::default());
+        let here = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+        let Some(area) = work(here).filter(|_| GetWindowRect(w, &mut r).is_ok()) else { return false };
+        // Around what is seen of a window there is a border nobody sees.
+        if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut seen as *mut _ as _, size_of::<RECT>() as u32).is_err() {
+            seen = r;
+        }
+        let mut before = BEFORE.lock().unwrap();
+        before.retain(|b| IsWindow(Some(hwnd(b.0))).as_bool());
+        let to = match spot {
+            Spot::Back => {
+                let Some(i) = before.iter().position(|b| b.0 == h) else { return true };
+                let r = before.remove(i).1;
+                return SetWindowPos(w, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok();
+            }
+            Spot::Centre => centred(area, seen),
+            Spot::NextScreen => {
+                let all = crate::util::monitors();
+                let at = all.iter().position(|m| m.id == here.0 as isize).unwrap_or(0);
+                let Some(next) = all.get((at + 1) % all.len().max(1)).filter(|m| m.id != here.0 as isize).and_then(|m| work(HMONITOR(m.id as _))) else { return true };
+                let to = moved(area, next, seen);
+                if has(WS_THICKFRAME.0) { to } else { centred(next, seen) }
+            }
+            // One that has only one size goes to the middle of its part.
+            s => {
+                let part = part_of(area, s.part().unwrap_or([0, 0, 6, 6]));
+                if has(WS_THICKFRAME.0) { part } else { centred(part, seen) }
+            }
+        };
+        if !before.iter().any(|b| b.0 == h) && spot != Spot::NextScreen {
+            before.push((h, r));
+        }
+        drop(before);
+        let (x, y) = (to.left - (seen.left - r.left), to.top - (seen.top - r.top));
+        let (right, bottom) = (to.right + (r.right - seen.right), to.bottom + (r.bottom - seen.bottom));
+        let done = SetWindowPos(w, None, x, y, right - x, bottom - y, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS).is_ok();
+        if zoomed && spot == Spot::NextScreen {
+            let _ = ShowWindowAsync(w, SW_MAXIMIZE);
+        }
+        done
+    }
+}
+#[cfg(test)]
+#[test]
+fn parts_of_a_screen_meet_and_fill_it() {
+    let area = RECT { left: 10, top: 20, right: 2570, bottom: 1400 };
+    let at = |s: Spot| { let r = part_of(area, s.part().unwrap()); (r.left, r.top, r.right, r.bottom) };
+    assert_eq!((at(Spot::Left), at(Spot::Right)), ((10, 20, 1290, 1400), (1290, 20, 2570, 1400)));
+    assert_eq!((at(Spot::Top), at(Spot::Bottom)), ((10, 20, 2570, 710), (10, 710, 2570, 1400)));
+    assert_eq!((at(Spot::FirstThird).2, at(Spot::MiddleThird).2), (at(Spot::MiddleThird).0, at(Spot::LastThird).0));
+    assert_eq!((at(Spot::FirstTwoThirds).2, at(Spot::LastTwoThirds).0), (at(Spot::LastThird).0, at(Spot::FirstThird).2));
+    assert_eq!(centred(area, RECT { left: 0, top: 0, right: 100, bottom: 5000 }), RECT { left: 1240, top: 20, right: 1340, bottom: 1400 });
+    let other = RECT { left: -1920, top: 0, right: 0, bottom: 1080 };
+    assert_eq!(moved(area, other, part_of(area, [3, 0, 6, 6])), RECT { left: -960, top: 0, right: 0, bottom: 1080 });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "shows a small window for a moment"]
+fn a_real_window_goes_where_it_is_sent() {
+    unsafe {
+        let class = w!("STATIC");
+        let h = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, class, w!("arrange"), WS_OVERLAPPEDWINDOW, 300, 200, 640, 400, None, None, None, None).unwrap();
+        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+        let id = h.0 as isize;
+        let pump = || {
+            let end = std::time::Instant::now() + std::time::Duration::from_millis(60);
+            while std::time::Instant::now() < end {
+                let mut m = MSG::default();
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let seen = || {
+            let mut r = RECT::default();
+            DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).unwrap();
+            r
+        };
+        pump();
+        let first = seen();
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        assert!(GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut i).as_bool());
+        let near = |a: RECT, b: RECT| [(a.left, b.left), (a.top, b.top), (a.right, b.right), (a.bottom, b.bottom)].iter().all(|(a, b)| (a - b).abs() <= 2);
+        for s in Spot::ALL.into_iter().filter(|s| s.part().is_some()) {
+            assert!(arrange(id, s));
+            pump();
+            assert!(near(seen(), part_of(i.rcWork, s.part().unwrap())), "{s:?}: {:?} in {:?}", seen(), i.rcWork);
+        }
+        assert!(arrange(id, Spot::Back));
+        pump();
+        assert!(near(seen(), first), "{:?} instead of {first:?}", seen());
+        assert!(arrange(id, Spot::Centre));
+        pump();
+        assert!(near(seen(), centred(i.rcWork, first)));
+        for on in [true, false] {
+            assert!(arrange(id, Spot::OnTop));
+            pump();
+            assert_eq!(GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0, on);
+        }
+        let _ = DestroyWindow(h);
+    }
+}
+
 /// Win and an arrow, when there is no Explorer to do it: halves and quarters of the screen, and back again.
 pub fn snap(h: isize, dir: i32, up: bool) {
-    // Where windows were before they were put into a half.
-    static BEFORE: std::sync::Mutex<Vec<(isize, RECT)>> = std::sync::Mutex::new(vec![]);
     unsafe {
         let w = hwnd(h);
         if !IsWindow(Some(w)).as_bool() || GetWindowLongW(w, GWL_STYLE) as u32 & WS_THICKFRAME.0 == 0 || matches!(class(w).as_str(), "Progman" | "WorkerW") {

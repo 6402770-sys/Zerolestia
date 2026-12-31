@@ -61,6 +61,17 @@ pub struct Weather {
     pub hours: Vec<(u8, f32, Sky, f32)>,
     /// Date, low, high, sky.
     pub days: Vec<(Date, f32, f32, Sky)>,
+    pub today: SkyToday,
+}
+/// The rest of what is known of today, as far as it was told.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SkyToday {
+    pub uv: Option<f32>,
+    /// Chance of rain, in percent.
+    pub rain: Option<f32>,
+    /// Minutes since midnight.
+    pub sunrise: Option<i64>,
+    pub sunset: Option<i64>,
 }
 
 pub fn weather(json: &str) -> Option<Weather> {
@@ -84,6 +95,12 @@ pub fn weather(json: &str) -> Option<Weather> {
         .enumerate()
         .filter_map(|(i, t)| Some((Date::parse(t.as_str()?)?, f(&d["temperature_2m_min"][i]), f(&d["temperature_2m_max"][i]), sky(d["weather_code"][i].as_i64()?))))
         .collect();
+    let number = |k: &str| d[k][0].as_f64().map(|x| x as f32);
+    let time = |k: &str| {
+        let t = d[k][0].as_str()?;
+        Some(t.get(11..13)?.parse::<i64>().ok()? * 60 + t.get(14..16)?.parse::<i64>().ok()?)
+    };
+    let today = SkyToday { uv: number("uv_index_max"), rain: number("precipitation_probability_max"), sunrise: time("sunrise"), sunset: time("sunset") };
     Some(Weather {
         temp: f(&c["temperature_2m"]),
         feels: f(&c["apparent_temperature"]),
@@ -93,6 +110,7 @@ pub fn weather(json: &str) -> Option<Weather> {
         day: c["is_day"].as_i64() != Some(0),
         hours,
         days,
+        today,
     })
 }
 
@@ -152,10 +170,11 @@ mod tests {
         let w = weather(
             r#"{"current":{"time":"2026-12-24T11:15","temperature_2m":5.1,"apparent_temperature":2.0,"wind_speed_10m":9,"relative_humidity_2m":80,"weather_code":61,"is_day":1},
           "hourly":{"time":["2026-12-24T10:00","2026-12-24T11:00","2026-12-24T12:00"],"temperature_2m":[4,5,6],"weather_code":[3,61,0],"precipitation_probability":[1,2,3]},
-          "daily":{"time":["2026-12-24"],"temperature_2m_min":[1],"temperature_2m_max":[7],"weather_code":[95]}}"#,
+          "daily":{"time":["2026-12-24"],"temperature_2m_min":[1],"temperature_2m_max":[7],"weather_code":[95],"uv_index_max":[2.4],"sunrise":["2026-12-24T07:58"],"sunset":["bad"]}}"#,
         )
         .unwrap();
         assert_eq!((w.sky, w.hours.len(), w.hours[0].0, w.days[0].3), (Sky::Rain, 2, 11, Sky::Storm));
+        assert_eq!(w.today, SkyToday { uv: Some(2.4), rain: None, sunrise: Some(7 * 60 + 58), sunset: None });
         assert!(weather("{}").is_none());
     }
     #[test]

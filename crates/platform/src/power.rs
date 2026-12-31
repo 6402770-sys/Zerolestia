@@ -20,6 +20,12 @@ pub struct Battery {
     pub saver: bool,
     pub minutes: Option<u32>,
 }
+/// Keep the computer and its screens from falling asleep, for as long as the calling thread lives or until told otherwise.
+pub fn stay_awake(on: bool) {
+    let what = if on { ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS };
+    unsafe { SetThreadExecutionState(what) };
+}
+
 pub fn battery() -> Option<Battery> {
     let mut s = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut s).ok()? };

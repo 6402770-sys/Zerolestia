@@ -2,6 +2,7 @@
 pub mod bar;
 pub mod clips;
 pub mod dash;
+pub mod edge;
 pub mod find;
 pub mod home;
 pub mod menu;
@@ -61,12 +62,16 @@ pub fn title(st: &State, w: &What) -> String {
         What::Weather => tr("Weather").into(),
         What::Dash => tr("Dashboard").into(),
         What::Aside => tr("Notifications").into(),
+        What::Power => tr("Power").into(),
+        What::Note => tr("Notification").into(),
+        What::Gauge => tr("Volume").into(),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
+        What::Menu(Menu::Bin) => tr("Empty the recycle bin?").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
@@ -97,8 +102,11 @@ pub fn topics(w: &What) -> u32 {
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
-        What::Dash => CLOCK | MEDIA | WEATHER | AGENDA | STATS | ICONS | VIEW,
+        What::Dash => CLOCK | MEDIA | WEATHER | AGENDA | STATS | ICONS | EDIT | VIEW,
         What::Aside => NOTES | SOUND | NET | POWER | TRAY | ICONS | VIEW | TIMER,
+        What::Power => 0,
+        What::Note => PILL | NOTES | ICONS,
+        What::Gauge => PILL | SOUND,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
@@ -149,7 +157,11 @@ pub fn key(st: &State, w: &What) -> Key {
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
+        What::Dash if st.board == Board::Music => ("dashMusic".into(), st.singing().filter(|s| !s.0.is_empty()).and_then(|_| st.song()).unwrap_or_default()),
+        What::Dash => (format!("dash{:?}", st.board), String::new()),
+        What::Note => (st.toast.as_ref().map_or(String::new(), |t| format!("note{}{}", t.note.id, t.note.title)), String::new()),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
+        What::Start if st.cfg.search.list => (if start::walls(st) { "walls" } else { "list" }.into(), format!("{:?}", st.class)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), st.folder_view.clone().unwrap_or_default()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
@@ -170,8 +182,11 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Shot => clips::shot_size(st),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
-        What::Dash => dash::size(),
+        What::Dash => dash::size(st, ctx),
         What::Aside => quick::aside_size(st, ctx),
+        What::Power => edge::off_size(),
+        What::Note => edge::note_size(st, sh),
+        What::Gauge => edge::GAUGE,
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
@@ -228,6 +243,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::draw(ui, *q),
         What::Dash => dash::draw(ui),
         What::Aside => quick::aside(ui),
+        What::Power => edge::off(ui),
+        What::Note => edge::note(ui),
+        What::Gauge => edge::gauge(ui),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Tip(t) => {
@@ -257,6 +275,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Home => home::body(ui),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
+        What::Dash => dash::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Aside => home::notes(ui),
         What::Settings(p) => settings::body(ui, *p),

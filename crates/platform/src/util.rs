@@ -345,6 +345,21 @@ pub fn idle_seconds() -> u32 {
     }
 }
 
+/// The picture of an account, if it has one.
+pub fn account_picture(sid: &str) -> Option<String> {
+    let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{sid}");
+    ["Image192", "Image208", "Image240", "Image96"].iter().find_map(|n| reg_text(HKEY_LOCAL_MACHINE, &key, n)).filter(|p| std::path::Path::new(p).is_file())
+}
+/// "Windows 11 25H2". Windows itself still writes 10 where it keeps its name.
+pub fn system_name() -> String {
+    let version = reg_text(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "DisplayVersion").unwrap_or_default();
+    format!("Windows {} {version}", if win11() { 11 } else { 10 }).trim_end().into()
+}
+/// How long the computer has been on.
+pub fn up_seconds() -> i64 {
+    unsafe { windows::Win32::System::SystemInformation::GetTickCount64() as i64 / 1000 }
+}
+
 pub fn user_name() -> String {
     use windows::Win32::Security::Authentication::Identity::*;
     unsafe {

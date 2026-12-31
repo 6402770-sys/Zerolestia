@@ -79,6 +79,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(pins.into_iter().map(|(glyph, label, act)| i(glyph, label, act)));
             let pinned = crate::views::start::pinned(st);
             if pinned.contains(id) {
+                // A list has none.
                 v.push(i(g::FOLDER, &format!("+  {}…", tr("Folder")), Act::GroupPin(id.clone(), None)));
                 let current = st.cfg.bar.start_folders.get(id);
                 if current.is_some() {
@@ -100,8 +101,41 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
+        Menu::Bin => {
+            let (n, size) = st.bin.unwrap_or_default();
+            let first = Item { glyph: QUESTION, label: tr("Empty the recycle bin?").into(), act: Act::None, bad: false };
+            let what = Item { glyph: g::INFO, label: tr("{} will be gone for good").replace("{}", &format!("{} ({})", smooth_core::i18n::plural(n, "item", "items"), bytes(size))), act: Act::None, bad: false };
+            vec![Some(first), Some(what), None, bad(g::DELETE, tr("Empty"), Act::EmptyBin), i(g::FOLDER, tr("Open"), Act::Url("shell:RecycleBinFolder".into())), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
         Menu::File(path) => {
-            vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]
+            let p = std::path::Path::new(path);
+            let class = st.results.iter().find(|h| matches!(&h.icon, IconRef::File(f) if f == path)).map(|h| h.class);
+            let folder = class == Some(smooth_core::class::Class::Folders);
+            let program = p.extension().is_some_and(|e| ["exe", "msi", "bat", "cmd", "lnk"].iter().any(|x| e.eq_ignore_ascii_case(x)));
+            let mut v = vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone()))];
+            if program {
+                v.push(i(g::SHIELD, tr("Run as administrator"), Act::Run(format!("\"{path}\""), true)));
+            } else if !folder {
+                v.push(i(g::APPS, tr("Open with…"), Act::Run(format!("rundll32.exe shell32.dll,OpenAs_RunDLL {path}"), false)));
+            }
+            v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())));
+            if let Some(at) = if folder { Some(p) } else { p.parent() } {
+                // The last backslash would hide the quotation mark behind it.
+                v.push(i(g::PROMPT, tr("Terminal here"), Act::Run(format!("wt.exe -d \"{}\"", at.to_string_lossy().trim_end_matches('\\').to_string() + r"\."), false)));
+            }
+            v.extend([None, i(g::PASTE, tr("Copy"), Act::CopyFile(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]);
+            v
+        }
+        Menu::Found(n, name) => {
+            let Some(h) = st.results.get(*n).filter(|h| h.title == *name) else { return vec![] };
+            let glyph = match &h.act {
+                Act::Copy(_) => g::COPY,
+                Act::Write(..) => g::PASTE,
+                Act::Arrange(_) => g::CHECK,
+                _ => g::WINDOW,
+            };
+            let first = i(glyph, super::start::verb(h), h.act.clone());
+            std::iter::once(first).chain(h.more.iter().map(|(glyph, label, act)| i(*glyph, label, act.clone()))).collect()
         }
         Menu::Bar => {
             let mut v = vec![];

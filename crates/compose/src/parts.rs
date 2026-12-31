@@ -195,6 +195,110 @@ impl Wave {
     }
 }
 
+/// Rays around a round picture, each as long as a part of the sound is loud.
+pub struct Halo {
+    pub visual: ShapeVisual,
+    rays: Vec<(CompositionLineGeometry, CompositionSpriteShape)>,
+    told: std::cell::RefCell<Vec<f32>>,
+}
+impl Halo {
+    /// How much of a ray is left when it is quiet.
+    const REST: f32 = 0.1;
+    /// They begin at `inner` from the middle of `r` and end at its edge.
+    pub fn new(gfx: &Gfx, r: Rect, inner: f32, n: usize, col: Color) -> Result<Halo> {
+        let c = &gfx.compositor;
+        let visual = c.CreateShapeVisual()?;
+        visual.SetSize(v2(r.w, r.h))?;
+        visual.SetOffset(v3(r.x, r.y))?;
+        let width = (std::f32::consts::TAU * inner / n as f32 * 0.46).max(1.5);
+        let outer = r.w.min(r.h) / 2.0 - width;
+        let mut rays = vec![];
+        for i in 0..n {
+            // The deep notes are on the right, and it goes on clockwise.
+            let (sin, cos) = ((i as f32 + 0.5) / n as f32 * std::f32::consts::TAU).sin_cos();
+            let at = |far: f32| v2(r.w / 2.0 + far * cos, r.h / 2.0 + far * sin);
+            let line = c.CreateLineGeometry()?;
+            line.SetStart(at(inner + width))?;
+            line.SetEnd(at(outer))?;
+            line.SetTrimEnd(Self::REST)?;
+            let s = c.CreateSpriteShapeWithGeometry(&line)?;
+            s.SetStrokeThickness(width)?;
+            s.SetStrokeStartCap(CompositionStrokeCap::Round)?;
+            s.SetStrokeEndCap(CompositionStrokeCap::Round)?;
+            visual.Shapes()?.Append(&s)?;
+            rays.push((line, s));
+        }
+        let h = Halo { visual, told: std::cell::RefCell::new(vec![0.0; n]), rays };
+        h.color(gfx, col)?;
+        Ok(h)
+    }
+    pub fn color(&self, gfx: &Gfx, col: Color) -> Result<()> {
+        let b = gfx.compositor.CreateColorBrushWithColor(ui_color(col))?;
+        self.rays.iter().try_for_each(|s| s.1.SetStrokeBrush(&b))
+    }
+    /// Loudness of each ray, 0–1; it is reached in `time`.
+    pub fn set(&self, levels: &[f32], time: Duration) -> Result<()> {
+        let c = self.visual.Compositor()?;
+        let line = c.CreateLinearEasingFunction()?;
+        for ((ray, v), was) in self.rays.iter().zip(levels).zip(self.told.borrow_mut().iter_mut()) {
+            // Less than a pixel is not to be seen.
+            if (*was - v).abs() <= 0.03 && (*v != 0.0 || *was == 0.0) {
+                continue;
+            }
+            *was = *v;
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            a.InsertKeyFrameWithEasingFunction(1.0, Self::REST + (1.0 - Self::REST) * v.clamp(0.0, 1.0), &line)?;
+            a.SetDuration(span(time))?;
+            ray.0.StartAnimation(h!("TrimEnd"), &a)?;
+        }
+        Ok(())
+    }
+}
+
+/// Pictures that take turns in one place, for ever.
+pub struct Flip {
+    pub visual: ContainerVisual,
+    _sheet: Layer,
+}
+impl Flip {
+    /// `r` in pixels. All of them are painted once, next to each other, and only the sheet moves.
+    pub fn new(gfx: &Rc<Gfx>, r: Rect, radius: f32, all: &[(Rc<crate::Bitmap>, u32)]) -> Result<Flip> {
+        let c = &gfx.compositor;
+        let visual = c.CreateContainerVisual()?;
+        visual.SetSize(v2(r.w, r.h))?;
+        visual.SetOffset(v3(r.x, r.y))?;
+        let shape = c.CreateRoundedRectangleGeometry()?;
+        shape.SetSize(v2(r.w, r.h))?;
+        shape.SetCornerRadius(v2(radius, radius))?;
+        visual.SetClip(&c.CreateGeometricClipWithGeometry(&shape)?)?;
+        let across = (all.len() as f32).sqrt().ceil().max(1.0) as usize;
+        let place = |i: usize| ((i % across) as f32 * r.w, (i / across) as f32 * r.h);
+        let sheet = gfx.layer()?;
+        sheet.paint(across as f32 * r.w, all.len().div_ceil(across) as f32 * r.h, 1.0, |p| {
+            for (i, (b, _)) in all.iter().enumerate() {
+                let (x, y) = place(i);
+                p.image(b, rect(x, y, r.w, r.h), 0.0, 1.0);
+            }
+        })?;
+        visual.Children()?.InsertAtTop(&sheet.visual)?;
+        let time: u32 = all.iter().map(|a| a.1).sum();
+        if all.len() > 1 {
+            let (a, step) = (c.CreateVector3KeyFrameAnimation()?, c.CreateStepEasingFunctionWithStepCount(1)?);
+            let mut now = 0;
+            for (i, (_, t)) in all.iter().enumerate() {
+                let (x, y) = place(i);
+                a.InsertKeyFrameWithEasingFunction(now as f32 / time as f32, v3(-x, -y), &step)?;
+                now += t;
+            }
+            a.InsertKeyFrameWithEasingFunction(1.0, v3(0.0, 0.0), &step)?;
+            a.SetDuration(span(Duration::from_millis(time.max(20) as u64)))?;
+            a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+            sheet.visual.StartAnimation(h!("Offset"), &a)?;
+        }
+        Ok(Flip { visual, _sheet: sheet })
+    }
+}
+
 /// A line of text too long for its place, passing by with soft edges.
 pub struct Marquee {
     pub visual: SpriteVisual,

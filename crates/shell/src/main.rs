@@ -3,6 +3,7 @@ mod acts;
 mod app;
 mod autostart;
 mod clips;
+mod diary;
 mod drop;
 mod guard;
 mod icons;
@@ -17,6 +18,7 @@ mod parts;
 mod permanent;
 mod pick;
 mod render;
+mod sheet;
 mod search;
 mod snip;
 mod state;
@@ -150,6 +152,7 @@ fn run(trial: bool) {
     match std::panic::catch_unwind(|| app::start(how)) {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
+            diary::note(&format!("could not start: {e}"));
             taskbar::give_back(PATIENCE);
             install::failed(&e);
             std::process::exit(1);

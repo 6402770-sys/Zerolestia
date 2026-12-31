@@ -1,4 +1,5 @@
 //! The desktop picture: which it is, what it looks like, and changing it.
+use crate::engine;
 use crate::image::{self, Pixels};
 use crate::util::{self, take};
 use crate::Post;
@@ -14,12 +15,39 @@ fn desktop() -> Result<IDesktopWallpaper> {
     unsafe { CoCreateInstance(&DesktopWallpaper, None, CLSCTX_ALL) }
 }
 
+/// One to choose: what sets it, what it is called, and a picture of it. For most of them the first is the last.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Choice {
+    pub path: String,
+    pub name: String,
+    pub picture: String,
+}
+impl From<String> for Choice {
+    fn from(path: String) -> Choice {
+        Choice { name: util::file_stem(&path), picture: path.clone(), path }
+    }
+}
+/// The one that is there now, if it is more than a colour.
+pub fn now(x: i32, y: i32) -> Option<String> {
+    engine::current(x, y).or_else(|| if let Picture::File(f) = under(x, y) { Some(f) } else { None })
+}
+/// What one of them looks like.
+pub fn picture(path: &str) -> String {
+    let own = if engine::is_one(path) { engine::read(std::path::Path::new(path)) } else { None };
+    own.map_or_else(|| path.into(), |c| c.picture)
+}
+
 /// The picture shown at a point of the desktop, or a plain colour if there is none.
 pub enum Picture {
     File(String),
     Colour(u8, u8, u8),
 }
 pub fn current(x: i32, y: i32) -> Picture {
+    // Wallpaper Engine lies above what Windows has.
+    engine::current(x, y).map_or_else(|| under(x, y), |p| Picture::File(picture(&p)))
+}
+/// The one that Windows itself has.
+fn under(x: i32, y: i32) -> Picture {
     let read = || -> Result<Picture> {
         unsafe {
             let d = desktop()?;
@@ -67,7 +95,7 @@ pub fn pixels(p: &Picture, w: u32, h: u32) -> Pixels {
     let plain = |r: u8, g: u8, b: u8| Pixels { w, h, bgra: [b, g, r, 255].repeat((w * h) as usize) };
     match p {
         Picture::Colour(r, g, b) => plain(*r, *g, *b),
-        Picture::File(f) => match image::load(f, w.max(h) * 2) {
+        Picture::File(f) => match image::still(f, w.max(h) * 2) {
             Ok(i) => crop(&i, w, h),
             Err(_) => plain(20, 22, 30),
         },
@@ -90,7 +118,14 @@ fn crop(i: &Pixels, w: u32, h: u32) -> Pixels {
 }
 
 pub fn set(path: &str) -> bool {
-    unsafe { desktop().and_then(|d| d.SetWallpaper(PCWSTR::null(), &HSTRING::from(path))).is_ok() }
+    if engine::is_one(path) {
+        return engine::open(path);
+    }
+    let done = unsafe { desktop().and_then(|d| d.SetWallpaper(PCWSTR::null(), &HSTRING::from(path))).is_ok() };
+    if done && engine::running() {
+        engine::close();
+    }
+    done
 }
 
 /// Where Windows keeps which picture it shows, on each screen.
@@ -101,6 +136,7 @@ const QUIET: Duration = Duration::from_millis(300);
 
 /// Tells of every other picture. Windows sends a message as well, but with that alone a change can be missed.
 pub fn watch(post: Post<()>) {
+    engine::watch(post.clone());
     util::thread("wallpaper changes", move || {
         follow(KEPT, || {
             post(());
@@ -141,20 +177,36 @@ fn follow(path: &str, mut changed: impl FnMut() -> bool) {
     }
 }
 
+/// What there is to choose from: those of Wallpaper Engine while it runs, and then pictures.
+pub fn choices(folder: &str, max: usize) -> Vec<Choice> {
+    let mut v = engine::all();
+    v.extend(pictures(folder, max).into_iter().map(Choice::from));
+    v.truncate(max);
+    v
+}
 /// Pictures to choose from: next to the current one, in Pictures\Wallpapers, and the ones that come with Windows.
-pub fn choices(max: usize) -> Vec<String> {
+fn pictures(folder: &str, max: usize) -> Vec<String> {
     let mut dirs = vec![];
-    if let Picture::File(f) = current(0, 0) {
-        dirs.extend(std::path::Path::new(&f).parent().filter(|p| !p.ends_with("Themes")).map(|p| p.to_path_buf()));
+    let mut out: Vec<String> = vec![];
+    if !folder.is_empty() {
+        dirs.push(std::path::PathBuf::from(folder));
+    } else if let Picture::File(f) = under(0, 0) {
+        // What lies beside a screenshot is other screenshots.
+        let shots = crate::apps::screenshots();
+        match std::path::Path::new(&f).parent().filter(|p| !p.ends_with("Themes")) {
+            Some(p) if shots.as_deref() != Some(p) => dirs.push(p.to_path_buf()),
+            Some(_) => out.push(f),
+            None => {}
+        }
     }
-    if let Some(h) = std::env::var_os("USERPROFILE") {
+    if !folder.is_empty() {
+    } else if let Some(h) = std::env::var_os("USERPROFILE") {
         dirs.push(std::path::Path::new(&h).join(r"Pictures\Wallpapers"));
     }
-    if let Some(w) = std::env::var_os("WINDIR") {
+    if let Some(w) = std::env::var_os("WINDIR").filter(|_| folder.is_empty()) {
         let web = std::path::Path::new(&w).join(r"Web\Wallpaper");
         dirs.extend(std::fs::read_dir(web).into_iter().flatten().flatten().map(|d| d.path()));
     }
-    let mut out: Vec<String> = vec![];
     for d in dirs {
         let mut v: Vec<_> = std::fs::read_dir(d)
             .into_iter()

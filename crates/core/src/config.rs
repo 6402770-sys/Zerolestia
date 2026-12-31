@@ -128,6 +128,7 @@ pub struct Config {
     pub alerts: Alerts,
     pub games: Games,
     pub feeds: Feeds,
+    pub snippets: crate::snippets::Snippets,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -153,6 +154,8 @@ pub struct General {
     pub own_desktop: bool,
     /// Alt+Space opens the quick search.
     pub find_key: bool,
+    /// Win+Alt with an arrow or a number puts the window in front somewhere.
+    pub arrange_keys: bool,
     pub settings_key: u8,
     pub clock: Clock,
     pub week_starts_monday: bool,
@@ -170,12 +173,38 @@ pub struct Look {
     pub tint: f32,
     /// `#rrggbb`; empty follows the wallpaper.
     pub accent: String,
+    /// Colours of the user's own to choose from, the same way.
+    pub colours: Vec<String>,
+    /// Surfaces and letters take that colour too, not only what stands out.
+    pub whole: bool,
+    /// The folder with the wallpapers to choose from; without one those of Windows, and what is beside the one in use.
+    pub pictures: String,
+    /// A picture of the user's own beside the music; it may be a GIF that moves.
+    pub mascot: String,
     pub font: String,
     pub style: MotionStyle,
     pub speed: MotionSpeed,
     pub genie: bool,
     pub marquee: bool,
     pub album_colour: bool,
+}
+
+impl Look {
+    /// How many colours of their own somebody can have.
+    pub const COLOURS: usize = 10;
+    /// Wear this one, and keep it to choose it again. Of too many the oldest one goes.
+    pub fn take(&mut self, hex: &str) {
+        self.colours.retain(|c| c != hex);
+        self.colours.push(hex.into());
+        self.colours.drain(..self.colours.len().saturating_sub(Self::COLOURS));
+        self.accent = hex.into();
+    }
+    pub fn drop_colour(&mut self, hex: &str) {
+        self.colours.retain(|c| c != hex);
+        if self.accent == hex {
+            self.accent.clear();
+        }
+    }
 }
 
 /// Where along the bar an island lies. Each of them is a row of its own.
@@ -309,6 +338,8 @@ pub struct Frame {
     pub hover: bool,
     pub drag: bool,
     pub key: bool,
+    /// Notifications, the volume and the power buttons come out of it too, and not of the pill.
+    pub small: bool,
 }
 impl Frame {
     pub const WIDTH: (u8, u8) = (2, 24);
@@ -325,6 +356,10 @@ pub struct Home {
     pub notifications: bool,
     pub calendar: bool,
     pub focus_minutes: i64,
+    /// So many times, with a break in between.
+    pub focus_rounds: i64,
+    pub focus_break: i64,
+    pub jots: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -339,9 +374,17 @@ pub struct WeatherCfg {
 pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
+    /// Files anywhere on this computer, also hidden ones, and not only what can be seen in the user's own folder.
+    pub everywhere: bool,
+    /// Folders that are never searched.
+    pub skip: Vec<String>,
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
+    /// Start is one narrow list that is as long as what it has to show, and not a page of tiles.
+    pub list: bool,
+    /// Wallpapers the user has marked.
+    pub liked: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -370,6 +413,10 @@ pub struct Feeds {
     pub github: String,
     pub calendars: Vec<String>,
     pub clipboard: bool,
+    /// Ask lrclib.net for the words of what is playing.
+    pub lyrics: bool,
+    /// Ask winget and Scoop for newer versions of the programs that are installed.
+    pub programs: bool,
 }
 
 impl Default for General {
@@ -388,6 +435,7 @@ impl Default for General {
             own_tasks: true,
             own_desktop: true,
             find_key: true,
+            arrange_keys: false,
             settings_key: 0,
             clock: Clock::Auto,
             week_starts_monday: true,
@@ -403,6 +451,8 @@ impl Default for Look {
             glass: Glass::Live,
             tint: 0.62,
             accent: String::new(),
+            colours: vec![],
+            whole: true, pictures: String::new(), mascot: String::new(),
             font: String::new(),
             style: MotionStyle::Springy,
             speed: MotionSpeed::Normal,
@@ -446,12 +496,12 @@ impl Default for Bar {
 }
 impl Default for Frame {
     fn default() -> Self {
-        Self { on: true, width: 8, radius: 22, hover: true, drag: true, key: true }
+        Self { on: true, width: 8, radius: 22, hover: true, drag: true, key: true, small: true }
     }
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25, focus_rounds: 1, focus_break: 5, jots: true }
     }
 }
 impl Default for WeatherCfg {
@@ -461,7 +511,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, everywhere: true, skip: vec![], recent: true, all_apps: true, list: true, liked: vec![] }
     }
 }
 impl Default for Alerts {
@@ -476,7 +526,7 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { github: String::new(), calendars: vec![], clipboard: true, lyrics: false, programs: true }
     }
 }
 
@@ -515,6 +565,7 @@ impl Config {
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
+            snippets: section(&t, "snippets"),
         };
         c.repair();
         c
@@ -529,6 +580,7 @@ impl Config {
             self.general.language = crate::i18n::AUTO.into();
         }
         let mut seen = std::collections::HashSet::new();
+        self.snippets.tidy();
         self.bar.order.retain(|i| seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
@@ -548,8 +600,16 @@ impl Config {
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
+        let mut seen = std::collections::HashSet::new();
+        self.look.colours.retain_mut(|c| match Color::parse(c) {
+            Some(v) => { *c = v.hex(); seen.insert(c.clone()) }
+            None => false,
+        });
+        self.look.colours.truncate(Look::COLOURS);
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
+        self.home.focus_rounds = self.home.focus_rounds.clamp(1, 12);
+        self.home.focus_break = self.home.focus_break.clamp(1, 60);
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -700,5 +760,15 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+        let mut l = Config::parse("[look]\ncolours = [\"#FF8800\", \"no\", \"ff8800\", \"#102030\"]\n").look;
+        assert_eq!(l.colours, ["#ff8800", "#102030"]);
+        l.take("#ff8800");
+        assert_eq!((l.colours.join(" "), l.accent.as_str()), ("#102030 #ff8800".into(), "#ff8800"));
+        (0..20).for_each(|i| l.take(&format!("#0000{i:02}")));
+        assert_eq!((l.colours.len(), l.colours[0].as_str()), (Look::COLOURS, "#000010"));
+        l.drop_colour("#000012");
+        assert_eq!((l.colours.len(), l.accent.as_str()), (Look::COLOURS - 1, "#000019"));
+        l.drop_colour("#000019");
+        assert_eq!(l.accent, "");
     }
 }

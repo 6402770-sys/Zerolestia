@@ -1,4 +1,6 @@
-# How Smooth Desktop works
+# How Zerolestia works
+
+Written for Smooth Desktop, where the engine comes from, and still true here. What Zerolestia adds is in [PLAN.md](PLAN.md).
 
 This is the map: what the parts are, which rules hold them together, and the reasons that cannot be read from the code.
 
@@ -151,7 +153,7 @@ goes, and a screenshot that nobody took flies back into the pill.
 2. The guard process waits for the main one to end, for whatever reason, and puts it back. It is started by an intermediate process that ends at once,
    so it does not belong to the process tree of the main one and “End process tree” does not reach it.
    If Explorer is down at that moment, the guard keeps trying for ten minutes.
-3. If both die, the next start (or `smooth-desktop --restore`) finds the file.
+3. If both die, the next start (or `zerolestia --restore`) finds the file.
 4. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again.
 
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
@@ -224,21 +226,21 @@ process means nothing. An app counts as gone when its entry is, and only then do
 
 ## Updating
 
-`shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth Desktop looks a minute after it starts and every six hours, unless *Auto-update* is off.
+`shell/update.rs` does it, `core/release.rs` reads what GitHub says. Zerolestia looks a minute after it starts and every six hours, unless *Auto-update* is off.
 
-A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `smooth-desktop.exe` in this repository with a
+A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `zerolestia.exe` in this repository with a
 SHA-256 sum. The sum is the one GitHub works out for every uploaded file, and nothing is run before it matches. It guards against a broken download, not
 against somebody who can publish releases here; that would take a signature.
 
 A running program cannot be overwritten, but it can be renamed. So:
 
-1. The download goes next to the program as `smooth-desktop.new.exe`, and has to answer `--version` with `Smooth Desktop x.y.z`, the version it was announced as.
+1. The download goes next to the program as `zerolestia.new.exe`, and has to answer `--version` with `Zerolestia x.y.z`, the version it was announced as.
    A file for another processor, or one that a virus scanner took away, fails here, while nothing has changed yet.
 2. It waits there until nobody has touched the computer for two minutes, and nothing covers a screen, no panel is open and no timer runs. The bar is gone for a moment
    while the versions change places, and nobody should have to see that.
-3. The program is renamed to `smooth-desktop.old.exe`, the new one to `smooth-desktop.exe`. Open windows of the explorer go on in the old version; if one of them still
+3. The program is renamed to `zerolestia.old.exe`, the new one to `zerolestia.exe`. Open windows of the explorer go on in the old version; if one of them still
    keeps the file from the time before, that one steps aside as `old2`, `old3`…
-4. `smooth-desktop.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
+4. `zerolestia.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
    windows by then, the names are changed back and the old version starts. The version that failed is remembered and not tried again.
 5. The new copy deletes the old files once that is over.
 
@@ -246,7 +248,7 @@ So two things have to stay as they are, because older versions rely on them: the
 
 ## Files
 
-In `%LOCALAPPDATA%\Smooth Desktop` (or the folder in `SMOOTH_HOME`):
+In `%LOCALAPPDATA%\Zerolestia` (or the folder in `ZEROLESTIA_HOME`):
 
 | | |
 |---|---|
@@ -256,18 +258,19 @@ In `%LOCALAPPDATA%\Smooth Desktop` (or the folder in `SMOOTH_HOME`):
 | `taskbar.txt` | there only while the taskbar is hidden |
 | `update.json` | which version ran last, and one that did not start and was taken back |
 | `crash.txt` | the last panic, if there was one; it is not sent anywhere |
+| `runs.txt` | when it started, why it ended and what it used; the last 400 lines, and not sent anywhere either |
 
 Every file is written next to the old one and then swapped in, so a power cut leaves either the old or the new version.
 
 ## Trying things
 
-- `smooth-desktop --try` starts beside the taskbar and takes no keys.
-- `smooth-desktop --render <view> out.png [light] [pl] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
+- `zerolestia --try` starts beside the taskbar and takes no keys.
+- `zerolestia --render <view> out.png [light] [pl] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
   `month`, `notes`, `start`, `search`, `find`, `find-results`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `settings-about`, `pill-timer`…
-- `smooth-desktop --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
+- `zerolestia --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. The pictures of the README are put together from these.
-- `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
-- `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
+- `ZEROLESTIA_HOME` is the data folder. Two copies with different folders can run at once.
+- `ZEROLESTIA_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `ZEROLESTIA_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
 - `cargo run -p smooth-platform --example probe -- <part>` prints what the platform layer sees.
 
 ## Left out on purpose

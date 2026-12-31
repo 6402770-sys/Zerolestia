@@ -31,6 +31,8 @@ pub struct Stats {
     /// Bytes per second.
     pub down: f64,
     pub up: f64,
+    pub gpu: Option<crate::gpu::Gpu>,
+    pub inside: Option<crate::hard::Inside>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Process {
@@ -48,6 +50,8 @@ pub struct Sampler {
     /// `(creation_time, kernel + user)` per PID for `top()`.
     per_process: HashMap<u32, (u64, u64)>,
     process_total: u64,
+    gpu: crate::gpu::Watch,
+    inside: Option<crate::hard::Watch>,
 }
 
 fn ft(t: FILETIME) -> u64 {
@@ -89,9 +93,19 @@ impl Sampler {
         } else {
             self.drives.clear();
         }
-        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up }
+        Stats { cpu: if first || dt == 0 { 0.0 } else { 1.0 - di as f32 / dt as f32 }, mem_used: m.ullTotalPhys - m.ullAvailPhys, mem_total: m.ullTotalPhys, disks: list, down, up, gpu: None, inside: None }
     }
 
+    pub fn gpu(&mut self) -> Option<crate::gpu::Gpu> {
+        self.gpu.look()
+    }
+    /// The parts of the computer. Whoever does not `want` them any more lets go of what it takes to ask.
+    pub fn inside(&mut self, want: bool) -> Option<crate::hard::Inside> {
+        if !want {
+            self.inside = None;
+        }
+        want.then(|| self.inside.get_or_insert_default().look())
+    }
     /// Partitions of one drive share its activity, as in Task Manager.
     fn activity(&mut self, disks: &mut [Disk]) {
         let mut seen = std::collections::HashMap::new();
@@ -196,7 +210,7 @@ fn ask<T: Default>(path: &str, code: u32) -> Option<T> {
     }
 }
 /// The number of the drive a letter is on. A volume over several drives has none.
-fn drive(letter: char) -> Option<u32> {
+pub(crate) fn drive(letter: char) -> Option<u32> {
     ask::<STORAGE_DEVICE_NUMBER>(&format!(r"\\.\{letter}:"), IOCTL_STORAGE_GET_DEVICE_NUMBER).map(|d| d.DeviceNumber)
 }
 fn drive_times(n: u32) -> Option<(i64, i64)> {

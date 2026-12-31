@@ -4,7 +4,8 @@ use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::parts::{glide, soft_edges, Caret, Flip, Frame, Halo, Lens, Marquee, Wave};
+use smooth_compose::verses::Verses;
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape, Side};
 use smooth_core::color::Color;
@@ -43,6 +44,10 @@ fn tile(k: f32) -> f32 {
 /// How much an icon grows right under the pointer.
 const GROWTH: f32 = 1.15;
 
+/// What slides to the chosen one: a line around it, or all of it in one colour.
+fn marker(cx: &Cx, area: (f32, f32), full: Option<Color>) -> Result<Frame> {
+    Frame::new(cx.gfx, area, if full.is_some() { 0.0 } else { (2.0 * cx.scale).round() }, full.unwrap_or(cx.st.pal.accent))
+}
 pub fn px(r: Rect, k: f32) -> Rect {
     let (x, y) = ((r.x * k).round(), (r.y * k).round());
     rect(x, y, (r.right() * k).round() - x, (r.bottom() * k).round() - y)
@@ -54,6 +59,9 @@ pub enum Place {
     Chrome(usize),
     Body(usize),
 }
+
+/// How long the page is left where somebody has scrolled to, before it goes along again.
+const READING: Duration = Duration::from_secs(4);
 
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
 struct Body {
@@ -68,11 +76,18 @@ struct Body {
     area: Rect,
     total: f32,
     scroll: f32,
+    followed: f32,
+    /// When somebody scrolled last.
+    turned: Option<Instant>,
+    still: Option<u64>,
+    /// The words of a song are all there is, and they paint themselves.
+    hollow: bool,
+    song: Option<Verses>,
     out: Out,
 }
 
 impl Body {
-    fn new(cx: &Cx, host: &ContainerVisual, area: Rect, total: f32) -> Result<Body> {
+    fn new(cx: &Cx, host: &ContainerVisual, area: Rect, total: f32, hollow: bool) -> Result<Body> {
         let c = &cx.gfx.compositor;
         let k = cx.scale;
         let a = px(area, k);
@@ -89,10 +104,25 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, followed: 0.0, turned: None, still: None, hollow, song: None, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
+        if self.hollow {
+            // Only to know what can be clicked.
+            if self.strips.is_empty() || again {
+                let (l, out) = (cx.gfx.layer()?, &mut self.out);
+                l.paint(1.0, 1.0, k, |p| {
+                    p.inner(rect(0.0, 0.0, self.area.w, self.total), |p| {
+                        let mut ui = Ui::new(p, cx.st, cx.ctx);
+                        views::body(&mut ui, w);
+                        *out = ui.out;
+                    })
+                })?;
+                self.strips.insert(0, l);
+            }
+            return Ok(());
+        }
         let tile = tile(k);
         let last = ((self.total / tile).ceil() as i32 - 1).max(0);
         let from = (((self.scroll - tile * 0.5) / tile).floor() as i32).clamp(0, last);
@@ -137,7 +167,7 @@ impl Body {
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
-                    let f = Frame::new(cx.gfx, (self.area.w * k, self.total * k), (2.0 * k).round(), cx.st.pal.accent)?;
+                    let f = marker(cx, (self.area.w * k, self.total * k), self.out.marker)?;
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
@@ -198,6 +228,11 @@ impl Body {
         self.scroll = to;
         let settings = matches!(w, What::Settings(_));
         self.paint(cx, w, settings)?;
+        let away = self.away();
+        if let Some(v) = &mut self.song {
+            v.look(to, to + self.area.h)?;
+            v.clear(away, spring)?;
+        }
         glide(&self.scroller, 0.0, -(to * cx.scale).round(), if settings { None } else { spring })?;
         // Show for a moment where we are.
         self.mark(cx.scale, spring)?;
@@ -207,6 +242,45 @@ impl Body {
         }
         a.SetDuration(smooth_compose::glass::span(Duration::from_millis(900)))?;
         self.thumb.StartAnimation(h!("Opacity"), &a)
+    }
+    /// Whether someone has scrolled away from where it goes by itself.
+    fn away(&self) -> bool {
+        (self.scroll - self.followed.clamp(0.0, self.limit())).abs() > 1.0
+    }
+    fn sing(&mut self, cx: &Cx, song: Option<&crate::ui::Song>) -> Result<()> {
+        let same = |v: &Verses| song.is_some_and(|s| Rc::ptr_eq(&v.sheet, &s.sheet) && v.color == s.color) && !v.stale();
+        if let Some(v) = self.song.take_if(|v| !same(v)) {
+            self.scroller.Children()?.Remove(&v.visual)?;
+        }
+        let Some(s) = song else { return Ok(()) };
+        if self.song.is_none() {
+            let v = Verses::new(cx.gfx, &self.scroller.cast()?, s.sheet.clone(), s.color, cx.scale)?;
+            self.scroller.Children()?.InsertAtBottom(&v.visual)?;
+            self.song = Some(v);
+        }
+        let (away, top, bottom) = (self.away(), self.scroll, self.scroll + self.area.h);
+        let v = self.song.as_mut().unwrap();
+        v.look(top, bottom)?;
+        v.sing(s.at, s.now, s.playing, away, cx.motion.follow().map(|s| Spring::new(s.omega * 0.6, 1.0)))
+    }
+    /// Go along with what is happening. Whoever scrolls away is left there until it goes on.
+    fn follow(&mut self, cx: &Cx, w: &What, to: f32, jump: bool) -> Result<()> {
+        if jump {
+            self.followed = to;
+            return self.resume(cx, w, to);
+        }
+        if self.followed == to {
+            return Ok(());
+        }
+        self.followed = to;
+        // Somebody is reading elsewhere.
+        if self.turned.is_some_and(|t| t.elapsed() < READING) {
+            return Ok(());
+        }
+        self.scroll = to.clamp(0.0, self.limit());
+        self.paint(cx, w, false)?;
+        glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), cx.motion.follow().map(|s| Spring::new(s.omega * 0.6, 1.0)))?;
+        self.mark(cx.scale, None)
     }
     /// Begin where the page before this one had got to.
     fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
@@ -251,6 +325,8 @@ pub struct Page {
     focus: Option<Frame>,
     caret: Option<Caret>,
     wave: Option<(Rect, Color, Wave)>,
+    halo: Option<((Rect, f32, Color), Halo)>,
+    flip: Option<((Rect, Rc<Vec<(Rc<smooth_compose::Bitmap>, u32)>>), Flip)>,
     marquee: Option<(Rect, String, Marquee)>,
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
@@ -282,6 +358,8 @@ impl Page {
             focus: None,
             caret: None,
             wave: None,
+            halo: None,
+            flip: None,
             marquee: None,
             sprites: HashMap::new(),
             gone: vec![],
@@ -330,11 +408,12 @@ impl Page {
         self.out = out;
         self.parts(cx)?;
         self.sprites(cx)?;
+        let mut fresh = false;
         match self.out.body {
             Some((area, total)) => {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
                     // Keep the previous pixels attached until every visible strip is ready.
-                    let mut b = Body::new(cx, &self.root, area, total)?;
+                    let mut b = Body::new(cx, &self.root, area, total, self.out.song.is_some())?;
                     if !swap {
                         if let Some(old) = &self.body {
                             b.scroll = old.scroll.clamp(0.0, b.limit());
@@ -349,12 +428,17 @@ impl Page {
                     if swap {
                         fade(&b.clip, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                     }
+                    (b.still, fresh) = (self.out.still, true);
                     if let Some(old) = self.body.replace(b) {
                         if swap { self.retire(cx, old)?; }
                         else { self.drop_part(&old.clip); }
                     }
                 } else {
-                    self.body.as_mut().unwrap().paint(cx, w, true)?;
+                    let b = self.body.as_mut().unwrap();
+                    if self.out.still.is_none() || b.still != self.out.still {
+                        b.still = self.out.still;
+                        b.paint(cx, w, true)?;
+                    }
                 }
             }
             None => {
@@ -366,6 +450,12 @@ impl Page {
                     }
                 }
             }
+        }
+        if let (Some(to), Some(b)) = (self.out.follow, self.body.as_mut()) {
+            b.follow(cx, w, to, fresh)?;
+        }
+        if let Some(b) = self.body.as_mut() {
+            b.sing(cx, self.out.song.as_ref())?;
         }
         // The light of a click does not stay behind where its button no longer is.
         let body = self.body.as_ref().map_or(&[][..], |b| &b.out.spots[..]);
@@ -392,7 +482,7 @@ impl Page {
         match self.out.ring {
             Some((r, q)) => {
                 if self.ring.is_none() {
-                    let f = Frame::new(cx.gfx, area, (2.0 * k).round(), pal.accent)?;
+                    let f = marker(cx, area, self.out.marker)?;
                     kids.InsertAtTop(&f.visual)?;
                     self.ring = Some(f);
                 }
@@ -428,6 +518,31 @@ impl Page {
                 if let Some(w) = self.wave.take() {
                     self.drop_part(&w.2.visual);
                 }
+            }
+        }
+        if self.halo.as_ref().map(|h| h.0) != self.out.halo {
+            if let Some(h) = self.halo.take() {
+                self.drop_part(&h.1.visual);
+            }
+            if let Some((r, inner, c)) = self.out.halo {
+                let h = Halo::new(cx.gfx, px(r, k), inner * k, smooth_platform::audio::FINE, c)?;
+                kids.InsertAtTop(&h.visual)?;
+                self.halo = Some(((r, inner, c), h));
+            }
+        }
+        let same = match (&self.flip, &self.out.flip) {
+            (Some((a, _)), Some(b)) => a.0 == b.0 && Rc::ptr_eq(&a.1, &b.1),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            if let Some(f) = self.flip.take() {
+                self.drop_part(&f.1.visual);
+            }
+            if let Some(it) = self.out.flip.clone() {
+                let f = Flip::new(cx.gfx, px(it.0, k), 20.0 * k, &it.1)?;
+                kids.InsertAtTop(&f.visual)?;
+                self.flip = Some((it, f));
             }
         }
         match self.out.marquee.clone() {
@@ -514,7 +629,7 @@ impl Page {
                     }
                     if fresh {
                         // It stands on the edge of the screen; the mark turns around its middle.
-                        let ground = if s.draw == Drawn::Mark { r.h / 2.0 } else { self.ground(cx, r.h) };
+                        let ground = if matches!(s.draw, Drawn::Mark | Drawn::Photo(..)) { r.h / 2.0 } else { self.ground(cx, r.h) };
                         l.visual.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: ground, Z: 0.0 })?;
                     }
                     if fresh && s.magnify {
@@ -529,6 +644,12 @@ impl Page {
                     if fresh && !first {
                         fade(holder, Some(0.0), 1.0, cx.motion.content_in(), Duration::ZERO)?;
                         scale(&l.visual, Some(0.35), 1.0, cx.motion.bounce(), Duration::ZERO)?;
+                    }
+                    if let Drawn::Photo(_, _, part) = s.draw {
+                        let was = if let Drawn::Photo(_, _, was) = live.sprite.draw { was } else { part };
+                        if fresh || was != part {
+                            scale(&l.visual, None, part, cx.motion.follow().filter(|_| !fresh), Duration::ZERO)?;
+                        }
                     }
                 }
             }
@@ -633,10 +754,16 @@ impl Page {
         Ok(())
     }
 
-    pub fn levels(&self, v: &[f32; 5], time: Duration) {
+    pub fn levels(&self, v: &smooth_platform::audio::Levels, time: Duration) {
         if let Some(w) = &self.wave {
-            let _ = w.2.set(v, time);
+            let _ = w.2.set(&v.bars, time);
         }
+        if let (Some(h), Some(fine)) = (&self.halo, &v.fine) {
+            let _ = h.1.set(&fine[..], time);
+        }
+    }
+    pub fn has_halo(&self) -> bool {
+        self.halo.is_some()
     }
     pub fn has_wave(&self) -> bool {
         self.wave.is_some()
@@ -776,8 +903,18 @@ impl Page {
     pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
         match self.body.as_mut().filter(|b| b.limit() > 0.0) {
-            Some(b) => b.go(cx, w, b.scroll + by, spring).map(|_| true),
+            Some(b) => {
+                b.turned = Some(Instant::now());
+                b.go(cx, w, b.scroll + by, spring).map(|_| true)
+            }
             None => Ok(false),
+        }
+    }
+
+    /// Whoever scrolled has found what they were looking for.
+    pub fn settle(&mut self) {
+        if let Some(b) = &mut self.body {
+            b.turned = None;
         }
     }
 
@@ -871,7 +1008,7 @@ impl Surface {
             let mut next = Page::new(cx, &self.glass)?;
             // The selection frame crosses over from the old page.
             if let Some(at) = ring {
-                let f = Frame::new(cx.gfx, (px(r, cx.scale).w, px(r, cx.scale).h), (2.0 * cx.scale).round(), cx.st.pal.accent)?;
+                let f = marker(cx, (px(r, cx.scale).w, px(r, cx.scale).h), self.page.out.marker)?;
                 f.go(at, 12.0 * cx.scale, None, Duration::ZERO)?;
                 next.root.Children()?.InsertAtTop(&f.visual)?;
                 next.size = px(r, cx.scale);

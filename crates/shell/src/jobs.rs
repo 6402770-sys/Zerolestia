@@ -1,6 +1,7 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
+use smooth_core::class::Class;
 use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
@@ -23,7 +24,7 @@ pub enum Msg {
     Key(os::keys::Key),
     Track(Option<os::media::Track>),
     Players(Vec<os::media::Player>),
-    Levels([f32; os::audio::BANDS]),
+    Levels(os::audio::Levels),
     Sound(os::audio::Sound),
     Net(os::net::Net),
     Screens(Vec<os::power::Screen>),
@@ -58,7 +59,12 @@ pub enum Msg {
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
     Recent(Vec<(String, String)>),
-    Files(String, Vec<os::files::Hit>),
+    Files(String, Class, Vec<os::files::Hit>),
+    Facts(String, Option<os::files::Facts>),
+    Bin(Option<(u64, u64)>),
+    Programs(Option<Vec<smooth_core::updates::Update>>),
+    /// The song, and its words. `None`: nobody could be asked.
+    Lyrics(String, Option<smooth_core::lyrics::Lines>),
     Weather(Option<Weather>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
@@ -67,9 +73,14 @@ pub enum Msg {
     Agents(Option<Vec<Agent>>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
-    Wallpapers(Vec<String>),
+    Wallpapers(Vec<os::wallpaper::Choice>),
     /// Windows shows another picture than before.
     OtherWallpaper,
+    ChosenFolder(String),
+    Mascot(Vec<(os::image::Pixels, u32)>),
+    ChosenMascot(String),
+    /// What would come of a picture as the wallpaper.
+    ColourOf(String, Option<smooth_core::color::Color>),
     ChosenIcon(String, String),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
@@ -206,6 +217,7 @@ pub struct StatsAsk {
     pub network: bool,
     pub disks: bool,
     pub disk_activity: bool,
+    pub gpu: bool,
     /// Also list which programs take the most.
     pub top: bool,
 }
@@ -224,7 +236,9 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
             if ask.top {
                 link.send(Msg::Top(s.top(6)));
             }
-            link.send(Msg::Stats(s.sample_requested(ask.disks, ask.disk_activity, ask.network)));
+            let gpu = if ask.gpu { s.gpu() } else { None };
+            let inside = s.inside(ask.gpu);
+            link.send(Msg::Stats(os::stats::Stats { gpu, inside, ..s.sample_requested(ask.disks, ask.disk_activity, ask.network) }));
         }
     });
     tx
@@ -313,58 +327,122 @@ pub fn recent(link: &Link) {
     let link = link.clone();
     thread("recent", move || link.send(Msg::Recent(os::apps::recent(6))));
 }
-pub fn wallpapers(link: &Link) {
+pub fn wallpapers(link: &Link, folder: String) {
     let link = link.clone();
-    thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
+    thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(&folder, 200))));
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
-pub fn files(link: &Link, query: String) {
+/// `list`: as many as somebody may want to go through, and not only the best.
+pub fn files(link: &Link, query: String, class: Class, list: bool) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
-        const MAX: usize = 8;
+        // Of everything there are some of every class.
+        let max = if class == Class::All { 8 } else { 60 };
+        let all = if list { max * Class::ALL.len() } else { max };
         // Something else may be typed in the meantime.
         let current = || QUERY.load(SeqCst) == turn;
-        if let Some(path) = os::files::typed_path(&query) {
-            let hits = os::files::at(&path, MAX);
+        let send = |v: &[os::files::Hit]| {
+            let v = v.iter().filter(|h| class.has(Class::of(&h.name, h.folder))).take(all).cloned().collect();
             if current() {
-                link.send(Msg::Files(query, hits));
+                link.send(Msg::Files(query.clone(), class, v));
             }
-            return;
+        };
+        if let Some(path) = os::files::typed_path(&query) {
+            return send(&os::files::at(&path, if list { 200 } else { max }));
         }
         // What is in memory first, then what only the index of Windows knows.
-        let mut hits = os::files::quick(&query, MAX);
-        if !hits.is_empty() && current() {
-            link.send(Msg::Files(query.clone(), hits.clone()));
+        let ours = os::files::quick(&query, max, class);
+        // With every disk in our own list there is nothing left to ask.
+        let done = ours.is_some() && os::names::everywhere();
+        let mut hits = ours.unwrap_or_default();
+        if done || !hits.is_empty() || query.is_empty() {
+            send(&hits);
         }
-        if hits.len() < MAX && current() {
-            for h in os::files::search(&query, MAX).unwrap_or_default() {
-                if hits.len() < MAX && !hits.iter().any(|x| x.path.eq_ignore_ascii_case(&h.path)) {
+        if done || query.is_empty() {
+            return;
+        }
+        if hits.len() < max && current() {
+            for h in os::files::search(&query, max).unwrap_or_default() {
+                if hits.len() < max && !hits.iter().any(|x| x.path.eq_ignore_ascii_case(&h.path)) {
                     hits.push(h);
                 }
             }
-            if current() {
-                link.send(Msg::Files(query.clone(), hits.clone()));
-            }
+            send(&hits);
         }
-        if hits.len() < MAX && current() {
-            let more = os::files::elsewhere(&query, MAX - hits.len());
-            if !more.is_empty() && current() {
+        if hits.len() < max && current() {
+            let more = os::files::elsewhere(&query, max - hits.len());
+            if !more.is_empty() {
                 hits.extend(more);
-                link.send(Msg::Files(query, hits));
+                send(&hits);
             }
         }
+    });
+}
+pub fn facts(link: &Link, path: String) {
+    let link = link.clone();
+    thread("facts", move || {
+        let f = os::files::facts(&path);
+        link.send(Msg::Facts(path, f));
     });
 }
 
 pub fn weather(link: &Link, t: &Town) {
     let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
+        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min,uv_index_max,precipitation_probability_max,sunrise,sunset&timezone=auto&forecast_days=7",
         t.lat, t.lon
     );
     let link = link.clone();
     thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+}
+/// What is in the recycle bin. `empty`: nothing any more.
+pub fn bin(link: &Link, empty: bool) {
+    let link = link.clone();
+    thread("bin", move || {
+        if empty {
+            let _ = os::files::empty_bin();
+        }
+        link.send(Msg::Bin(os::files::in_bin()));
+    });
+}
+pub fn programs(link: &Link) {
+    let link = link.clone();
+    thread("programs", move || link.send(Msg::Programs(os::updates::pending())));
+}
+/// `song`: as `State::song` calls it. A test does not tell anyone what is playing: it reads `lyrics.json`.
+pub fn lyrics(link: &Link, song: String, title: &str, artist: &str, duration: f64, test: bool) {
+    let link = link.clone();
+    let (title, artist) = smooth_core::lyrics::asked(title, artist);
+    thread("lyrics", move || {
+        let found = if test {
+            let own = std::fs::read_to_string(data_dir().join("lyrics.json")).unwrap_or_default();
+            Some(smooth_core::lyrics::choose(&own, &title, duration).map(|l| l.1))
+        } else {
+            words_of(&title, &artist, duration).ok()
+        };
+        link.send(Msg::Lyrics(song, found.map(Option::unwrap_or_default)));
+    });
+}
+/// The words of a recording. An error only if nobody could be asked.
+fn words_of(title: &str, artist: &str, duration: f64) -> windows::core::Result<Option<smooth_core::lyrics::Lines>> {
+    use smooth_core::lyrics;
+    let get = |u: String| match os::web::get(&u) {
+        Ok(j) => Ok(Some(j)),
+        Err(e) if os::web::missing(&e) => Ok(None),
+        Err(e) => Err(e),
+    };
+    let this = if duration > 0.0 { get(lyrics::exact(title, artist, duration))?.and_then(|j| lyrics::one(&j)) } else { None };
+    if this.as_ref().is_some_and(|l| l.0) {
+        return Ok(this.map(|l| l.1));
+    }
+    // Someone else may have told the moment of every word.
+    let other = get(lyrics::address(title, artist))?.and_then(|j| lyrics::choose(&j, title, duration));
+    Ok(match (this, other) {
+        (Some(t), Some(o)) => Some(if o.0 { o } else { t }),
+        (t, o) => t.or(o),
+    }
+    .map(|l| l.1))
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.
@@ -443,6 +521,42 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
     });
 }
 
+/// The colour that `wallpaper` would find if this were the one.
+pub fn colour_of(link: &Link, path: String) {
+    let link = link.clone();
+    thread("colour", move || {
+        let p = os::wallpaper::pixels(&os::wallpaper::Picture::File(os::wallpaper::picture(&path)), 320, 180);
+        link.send(Msg::ColourOf(path, smooth_core::color::accent(&p.rgba())));
+    });
+}
+
+/// Read the user's own picture, of which the longer side is that long.
+pub fn mascot(link: &Link, path: String, max: u32) {
+    let link = link.clone();
+    thread("mascot", move || {
+        if let Ok(v) = os::image::moving(&path, max) {
+            link.send(Msg::Mascot(v));
+        }
+    });
+}
+pub fn choose_mascot(link: &Link) {
+    let link = link.clone();
+    thread("mascot", move || {
+        if let Some(p) = crate::pick::file() {
+            link.send(Msg::ChosenMascot(p));
+        }
+    });
+}
+/// Let the user choose the folder with the wallpapers.
+pub fn choose_folder(link: &Link) {
+    let link = link.clone();
+    thread("folder", move || {
+        if let Some(p) = crate::pick::folder() {
+            link.send(Msg::ChosenFolder(p));
+        }
+    });
+}
+
 /// Let the user choose a picture for an app.
 pub fn choose_icon(link: &Link, id: String) {
     let link = link.clone();
@@ -451,4 +565,16 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod web {
+    /// Asks a server, so it only runs when told to: `cargo test -p smooth-shell web:: -- --ignored`.
+    #[test]
+    #[ignore]
+    fn a_known_song_has_a_moment_for_every_word() {
+        let l = super::words_of("Never Gonna Give You Up", "Rick Astley", 213.0).unwrap().unwrap();
+        assert!(l.len() > 40 && l.iter().filter(|l| l.words.len() > 1).count() > 30, "{}", l.len());
+        assert!(super::words_of("Zerolestia has no such song", "Nobody at all", 100.0).unwrap().is_none());
+    }
 }

@@ -2,7 +2,7 @@
 #![allow(non_snake_case)] // for `IPolicyConfig`, whose names are not ours
 use crate::util::{process_path, take};
 use crate::Post;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::Duration;
 use windows::core::*;
@@ -34,6 +34,8 @@ pub struct Sound {
     pub device: String,
     pub devices: Vec<Device>,
     pub sessions: Vec<Session>,
+    /// Is the microphone switched off? `None`: there is none.
+    pub mic_off: Option<bool>,
 }
 #[derive(Clone, Debug)]
 pub enum Cmd {
@@ -42,6 +44,7 @@ pub enum Cmd {
     /// Change by hundredths.
     Step(i32),
     ToggleMute,
+    ToggleMic,
     Device(String),
     Session(String, f32),
     SessionMute(String, bool),
@@ -234,6 +237,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         let on_device: IMMNotificationClient = refresh().into();
         let _ = e.RegisterEndpointNotificationCallback(&on_device);
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
+        let mut mic: Option<(IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
         let mut watch = false;
         let mut next = Cmd::Refresh;
@@ -251,6 +255,18 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                         let _ = v.RegisterControlChangeNotify(&on_volume);
                         open = Some((d, v, id.clone()));
                     }
+                }
+            }
+            // The one that calls are made with.
+            let input = e.GetDefaultAudioEndpoint(eCapture, eCommunications).ok();
+            let its = input.as_ref().and_then(|d| d.GetId().ok()).map(take).unwrap_or_default();
+            if mic.as_ref().map_or("", |m| m.1.as_str()) != its {
+                if let Some(m) = mic.take() {
+                    let _ = m.0.UnregisterControlChangeNotify(&on_volume);
+                }
+                if let Some(v) = input.and_then(|d| d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()) {
+                    let _ = v.RegisterControlChangeNotify(&on_volume);
+                    mic = Some((v, its));
                 }
             }
             if let Some((d, v, _)) = &open {
@@ -293,9 +309,21 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                     }
                 }
                 Cmd::Watch(w) => watch = *w,
+                Cmd::ToggleMic => {
+                    if let Some((v, its)) = &mic {
+                        let off = !v.GetMute().is_ok_and(|m| m.as_bool());
+                        let _ = v.SetMute(off, std::ptr::null());
+                        // Some programs listen to another one.
+                        let other = e.GetDefaultAudioEndpoint(eCapture, eConsole).ok().filter(|d| d.GetId().ok().map(take).as_ref() != Some(its));
+                        if let Some(v) = other.and_then(|d| d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()) {
+                            let _ = v.SetMute(off, std::ptr::null());
+                        }
+                    }
+                }
                 _ => {}
             }
             let mut now = Sound { device: id, devices: devices(&e).unwrap_or_default(), ..Default::default() };
+            now.mic_off = mic.as_ref().map(|m| m.0.GetMute().is_ok_and(|m| m.as_bool()));
             if let Some((d, v, _)) = &open {
                 now.volume = v.GetMasterVolumeLevelScalar().unwrap_or(0.0);
                 now.muted = v.GetMute().is_ok_and(|m| m.as_bool());
@@ -334,12 +362,24 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
     tx
 }
 pub const BANDS: usize = 5;
+/// The same in more detail, for those who look closely.
+pub const FINE: usize = 48;
+#[derive(Clone, Debug, PartialEq)]
+pub struct Levels {
+    pub bars: [f32; BANDS],
+    pub fine: Option<Box<[f32; FINE]>>,
+}
+static FINELY: AtomicBool = AtomicBool::new(false);
+/// Is somebody looking closely?
+pub fn finely(on: bool) {
+    FINELY.store(on, Relaxed);
+}
 static LISTENING: AtomicU32 = AtomicU32::new(0);
 
 /// Listen to what `app` plays and report how much each band moves, about 30 times a second. `app` is the name the
 /// player has in the media controls.
 /// Only the levels leave this function; the sound itself is thrown away.
-pub fn listen(app: String, post: Post<[f32; BANDS]>) {
+pub fn listen(app: String, post: Post<Levels>) {
     let me = LISTENING.fetch_add(1, Relaxed) + 1;
     crate::util::thread("levels", move || {
         let mut flat = true;
@@ -350,7 +390,7 @@ pub fn listen(app: String, post: Post<[f32; BANDS]>) {
                 break;
             }
             if !flat {
-                post([0.0; BANDS]);
+                post(Levels { bars: [0.0; BANDS], fine: Some(Box::new([0.0; FINE])) });
                 flat = true;
             }
             std::thread::sleep(Duration::from_millis(500));
@@ -394,7 +434,7 @@ fn rank(app: &str, playing: &[Session], peak: f32, usual: bool) -> (bool, bool, 
 }
 
 const N: usize = 1024;
-fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Result<()> {
+fn capture(me: u32, app: &str, post: &Post<Levels>, flat: &mut bool) -> Result<()> {
     unsafe {
         let e = enumerator()?;
         let d = output_of(&e, app)?;
@@ -413,7 +453,7 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
         c.Start()?;
         let mut ring = vec![0f32; N];
         let mut at = 0;
-        let mut dance = Dance::default();
+        let (mut dance, mut close) = (Dance::<BANDS>::default(), Dance::<FINE>::default());
         // What the bars were last told.
         let mut told = [0f32; BANDS];
         let window: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos()).collect();
@@ -436,13 +476,17 @@ fn capture(me: u32, app: &str, post: &Post<[f32; BANDS]>, flat: &mut bool) -> Re
                 any |= n > 0 && !silent;
                 cap.ReleaseBuffer(n)?;
             }
-            if let Some(levels) = dance.step(if any { bands(&ring, at, rate, &window, &mut re, &mut im) } else { [SILENCE; BANDS] }) {
+            if any {
+                spectrum(&ring, at, &window, &mut re, &mut im);
+            }
+            let fine = FINELY.load(Relaxed).then(|| close.step(if any { fine(&re, &im, rate) } else { [SILENCE; FINE] })).flatten();
+            if let Some(levels) = dance.step(if any { bands(&re, &im, rate) } else { [SILENCE; BANDS] }) {
                 // A bar is some 20 pixels tall: less than a hundredth is not to be seen, and every word costs a frame.
-                let news = levels == [0.0; BANDS] || levels.iter().zip(told).any(|(o, t)| (o - t).abs() > 0.01);
+                let news = fine.is_some() || levels == [0.0; BANDS] || levels.iter().zip(told).any(|(o, t)| (o - t).abs() > 0.01);
                 if news && LISTENING.load(Relaxed) == me {
                     told = levels;
                     *flat = levels == [0.0; BANDS];
-                    post(levels);
+                    post(Levels { bars: levels, fine: fine.map(Box::new) });
                 }
             }
             // Nothing to hear for two seconds: is it playing somewhere else by now?
@@ -462,20 +506,20 @@ const SPAN: f32 = 22.0;
 const FAINT: f32 = -38.0;
 
 /// Turns loudness into the height of the bars.
-struct Dance {
+struct Dance<const B: usize> {
     /// The loudest each band has been lately.
-    top: [f32; BANDS],
-    out: [f32; BANDS],
+    top: [f32; B],
+    out: [f32; B],
     quiet: u32,
 }
-impl Default for Dance {
-    fn default() -> Dance {
-        Dance { top: [FAINT; BANDS], out: [0.0; BANDS], quiet: 0 }
+impl<const B: usize> Default for Dance<B> {
+    fn default() -> Self {
+        Dance { top: [FAINT; B], out: [0.0; B], quiet: 0 }
     }
 }
-impl Dance {
+impl<const B: usize> Dance<B> {
     /// Called about 30 times a second. `None`: still flat, nothing new to show.
-    fn step(&mut self, db: [f32; BANDS]) -> Option<[f32; BANDS]> {
+    fn step(&mut self, db: [f32; B]) -> Option<[f32; B]> {
         for (t, db) in self.top.iter_mut().zip(db) {
             // It takes some ten seconds to get used to a quieter song.
             *t = (*t - 0.1).max(db).max(FAINT);
@@ -489,7 +533,7 @@ impl Dance {
             *o = if now > *o { *o + (now - *o) * 0.65 } else { *o * 0.7 + now * 0.3 };
         }
         if self.out.iter().all(|v| *v < 0.01) {
-            self.out = [0.0; BANDS];
+            self.out = [0.0; B];
             self.quiet = self.quiet.saturating_add(1);
         } else {
             self.quiet = 0;
@@ -498,13 +542,16 @@ impl Dance {
     }
 }
 
-/// Loudness of five bands in dB, from the last `N` samples.
-fn bands(ring: &[f32], at: usize, rate: f32, window: &[f32], re: &mut [f32], im: &mut [f32]) -> [f32; BANDS] {
+/// The last `N` samples, taken apart.
+fn spectrum(ring: &[f32], at: usize, window: &[f32], re: &mut [f32], im: &mut [f32]) {
     for (i, r) in re.iter_mut().enumerate() {
         *r = ring[(at + i) % N] * window[i];
     }
     im.fill(0.0);
     fft(re, im);
+}
+/// Loudness of five bands in dB.
+fn bands(re: &[f32], im: &[f32], rate: f32) -> [f32; BANDS] {
     const EDGES: [f32; BANDS + 1] = [50.0, 160.0, 400.0, 1000.0, 3000.0, 10000.0];
     std::array::from_fn(|b| {
         let i = |hz: f32| ((hz * N as f32 / rate) as usize).clamp(1, N / 2 - 1);
@@ -512,6 +559,23 @@ fn bands(ring: &[f32], at: usize, rate: f32, window: &[f32], re: &mut [f32], im:
         let peak = (lo..hi).map(|k| re[k].hypot(im[k])).fold(0.0, f32::max) / (N as f32 / 4.0);
         // Music gets quieter towards the treble; lift it so that all bars dance.
         20.0 * (peak * (1.0 + b as f32 * 0.9)).max(1e-6).log10()
+    })
+}
+/// Loudness of many narrow ones, from 45 Hz to 12 kHz, each as much higher than the one before.
+fn fine(re: &[f32], im: &[f32], rate: f32) -> [f32; FINE] {
+    let at = |b: f32| 45.0 * (12_000.0f32 / 45.0).powf(b / FINE as f32) * N as f32 / rate;
+    let loud = |k: usize| re[k.min(N / 2)].hypot(im[k.min(N / 2)]);
+    std::array::from_fn(|b| {
+        let (lo, hi) = (at(b as f32), at(b as f32 + 1.0));
+        let peak = if hi - lo < 1.0 {
+            // Narrower than what can be told apart: something between its neighbours.
+            let mid = (lo + hi) / 2.0;
+            let t = mid.fract();
+            loud(mid as usize) * (1.0 - t) + loud(mid as usize + 1) * t
+        } else {
+            (lo as usize + 1..=hi as usize).map(loud).fold(0.0, f32::max)
+        };
+        20.0 * (peak / (N as f32 / 4.0) * (1.0 + b as f32 / FINE as f32 * 3.6)).max(1e-6).log10()
     })
 }
 fn fft(re: &mut [f32], im: &mut [f32]) {
@@ -550,9 +614,28 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn listen(ring: &[f32]) -> [f32; BANDS] {
+    fn taken_apart(ring: &[f32]) -> (Vec<f32>, Vec<f32>) {
         let window: Vec<f32> = (0..N).map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / N as f32).cos()).collect();
-        bands(ring, 0, 48000.0, &window, &mut vec![0.0; N], &mut vec![0.0; N])
+        let (mut re, mut im) = (vec![0.0; N], vec![0.0; N]);
+        spectrum(ring, 0, &window, &mut re, &mut im);
+        (re, im)
+    }
+    fn listen(ring: &[f32]) -> [f32; BANDS] {
+        let (re, im) = taken_apart(ring);
+        bands(&re, &im, 48000.0)
+    }
+    #[test]
+    fn a_tone_stands_out_among_the_fine_bands_too() {
+        let mut last = 0;
+        for hz in [120.0, 400.0, 1500.0, 7000.0] {
+            let ring: Vec<f32> = (0..N).map(|i| (std::f32::consts::TAU * hz * i as f32 / 48000.0).sin() * 0.5).collect();
+            let (re, im) = taken_apart(&ring);
+            let v = fine(&re, &im, 48000.0);
+            let top = (0..FINE).max_by(|a, b| v[*a].total_cmp(&v[*b])).unwrap();
+            let is = 45.0 * (12_000.0f32 / 45.0).powf((top as f32 + 0.5) / FINE as f32);
+            assert!((is / hz).ln().abs() < 0.35 && top > last, "{hz}: {is}");
+            last = top;
+        }
     }
     #[test]
     fn a_tone_lights_up_its_band() {

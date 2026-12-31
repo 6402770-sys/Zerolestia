@@ -36,7 +36,7 @@ pub struct Panel {
 impl Panel {
     /// Does it come from a side of the frame that is not the bar?
     pub fn beside(&self) -> bool {
-        self.aside || matches!(self.what, What::Dash | What::Aside)
+        self.aside || matches!(self.what, What::Dash | What::Aside | What::Power | What::Gauge)
     }
 }
 
@@ -80,7 +80,7 @@ pub fn dock(st: &State, p: &Panel) -> Option<Edges> {
     let bar = if layout::side(st) == 0 { Edges::Top } else { Edges::Bottom };
     match p.what {
         What::Dash => Some(if bar == Edges::Top { Edges::Bottom } else { Edges::Top }),
-        What::Aside => Some(Edges::Right),
+        What::Aside | What::Power | What::Note | What::Gauge => Some(Edges::Right),
         _ if p.aside => Some(Edges::Right),
         What::Home | What::Start | What::Code | What::Clips | What::Quick(_) | What::Widget(_) | What::Weather | What::Windows(_) if layout::flows(st) => Some(bar),
         _ => None,
@@ -148,6 +148,9 @@ pub struct Shown {
     pub panel: Option<Panel>,
     pub menu: Option<Panel>,
     pub tip: Option<Panel>,
+    /// What has something to say at the side of the frame.
+    pub note: Option<Panel>,
+    pub gauge: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
     /// An island under the pointer while it is being dragged, and the pointer's place.
@@ -159,6 +162,7 @@ pub struct Shown {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Slot {
     Menu,
+    Note,
     Sheet,
     Pop,
     Bar(Island),
@@ -220,6 +224,10 @@ pub struct Overlay {
     kept_off: bool,
     /// A panel hangs on the frame, which therefore has to be there.
     docked: bool,
+    note: Option<Surface>,
+    gauge: Option<Surface>,
+    /// The rest of the screen is dimmed while it is asked how to turn off.
+    scrim: Option<SpriteVisual>,
     /// A window lies behind the bar, as a game in full screen does under what is in front of it.
     pub under: bool,
     hide_at: Option<Instant>,
@@ -291,6 +299,9 @@ impl Overlay {
             unseen: false,
             kept_off: false,
             docked: false,
+            note: None,
+            gauge: None,
+            scrim: None,
             under: false,
             hide_at: None,
         };
@@ -355,7 +366,7 @@ impl Overlay {
         }
         self.style.seam = self.seam(st);
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo, &mut self.note, &mut self.gauge].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
@@ -467,7 +478,7 @@ impl Overlay {
         self.frame_anew(st)?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         for surface in self.bar.iter_mut().map(|(_, surface)| surface)
-            .chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+            .chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo, &mut self.note, &mut self.gauge].into_iter().flatten()) {
             surface.retint(&cx, &self.style)?;
         }
         Ok(())
@@ -530,7 +541,7 @@ impl Overlay {
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         // Restore the texture before a surface becomes an island or starts leaving.
         if !self.frost.is_empty() {
-            for s in self.bar.iter().map(|b| &b.1).chain(self.pop.iter()).chain(self.sheet.iter()).chain(self.menu.iter()).chain(self.tip.iter()) {
+            for s in self.bar.iter().map(|b| &b.1).chain(self.pop.iter()).chain(self.sheet.iter()).chain(self.menu.iter()).chain(self.tip.iter()).chain(self.note.iter()).chain(self.gauge.iter()) {
                 if ![&panel,&menu,&tip].iter().any(|p| p.as_ref().is_some_and(|p| p.what == s.what || matches!((&p.what, &s.what), (What::Settings(_), What::Settings(_))))) {
                     s.glass.native_underlay(false);
                 }
@@ -703,6 +714,21 @@ impl Overlay {
         // From one side of the frame there is no way to another.
         let pop = floating(&panel, false);
         let side = pop.as_ref().and_then(|p| dock(st, p));
+        let here = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
+        let (note, gauge) = (here(&shown.note), here(&shown.gauge));
+        let dim = pop.as_ref().is_some_and(|p| p.what == What::Power);
+        if dim != self.scrim.is_some() {
+            if dim {
+                let v = self.gfx.compositor.CreateSpriteVisual()?;
+                v.SetBrush(&self.gfx.compositor.CreateColorBrushWithColor(smooth_compose::glass::ui_color(smooth_core::color::rgb(0).alpha(0.45)))?)?;
+                v.SetSize(windows_numerics::Vector2 { X: size.0, Y: size.1 })?;
+                self.root.Children()?.InsertAtBottom(&v)?;
+                smooth_compose::glass::fade(&v, Some(0.0), 1.0, motion.popover(), Duration::ZERO)?;
+                self.scrim = Some(v);
+            } else if let Some(v) = self.scrim.take() {
+                self.root.Children()?.Remove(&v)?;
+            }
+        }
         if pop.is_some() {
             if let Some(s) = self.pop.take_if(|s| s.glass.joined() != side) {
                 Self::withdraw(&s, motion)?;
@@ -716,7 +742,7 @@ impl Overlay {
             Some(Edges::Left) => (0.0, 0.5),
             None => edge,
         };
-        let slots = [(&mut self.pop, pop, foot), (&mut self.sheet, floating(&panel, true), middle), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
+        let slots = [(&mut self.pop, pop, foot), (&mut self.sheet, floating(&panel, true), middle), (&mut self.note, note, (1.0, 0.5)), (&mut self.gauge, gauge, (1.0, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, edge)];
         let mut opened = None;
         let lower: Vec<Rect> = self.bar.iter().map(|b| b.1.rect).chain(under).collect();
         for (slot, want, anchor) in slots {
@@ -783,7 +809,7 @@ impl Overlay {
                 (None, None) => {}
             }
         }
-        let docked = self.pop.as_ref().is_some_and(|s| s.glass.joined().is_some());
+        let docked = [&self.pop, &self.note, &self.gauge].into_iter().flatten().any(|s| s.glass.joined().is_some());
         if std::mem::replace(&mut self.docked, docked) != docked {
             self.restand(st, motion);
         }
@@ -954,7 +980,7 @@ impl Overlay {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.note, &self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
             let r = px(s.rect, k);
             let box_r = (r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (s.radius(st) * k) as i32);
             v.push(box_r);
@@ -990,14 +1016,14 @@ impl Overlay {
                 out.push(Slot::Bar(*i));
             }
         }
-        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu)] {
+        for (slot, s) in [(Slot::Pop, &mut self.pop), (Slot::Sheet, &mut self.sheet), (Slot::Menu, &mut self.menu), (Slot::Note, &mut self.note)] {
             if let Some(s) = s {
                 if std::mem::take(&mut s.swapped) {
                     out.push(slot);
                 }
             }
         }
-        for s in [&mut self.tip, &mut self.cargo].into_iter().flatten() {
+        for s in [&mut self.tip, &mut self.cargo, &mut self.gauge].into_iter().flatten() {
             s.swapped = false;
         }
         out
@@ -1005,6 +1031,7 @@ impl Overlay {
     pub fn surface(&self, s: Slot) -> Option<&Surface> {
         match s {
             Slot::Menu => self.menu.as_ref(),
+            Slot::Note => self.note.as_ref(),
             Slot::Sheet => self.sheet.as_ref(),
             Slot::Pop => self.pop.as_ref(),
             Slot::Bar(i) => self.bar.iter().find(|b| b.0 == i).map(|b| &b.1),
@@ -1015,6 +1042,7 @@ impl Overlay {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let surface = match s {
             Slot::Menu => self.menu.as_mut(),
+            Slot::Note => self.note.as_mut(),
             Slot::Sheet => self.sheet.as_mut(),
             Slot::Pop => self.pop.as_mut(),
             Slot::Bar(i) => self.bar.iter_mut().find(|b| b.0 == i).map(|b| &mut b.1),
@@ -1025,7 +1053,7 @@ impl Overlay {
     }
     /// What is at a point, from the top layer down.
     pub fn hit(&self, st: &State, x: f32, y: f32) -> Option<(Slot, Option<Place>)> {
-        let mut slots = vec![Slot::Menu, Slot::Sheet, Slot::Pop];
+        let mut slots = vec![Slot::Menu, Slot::Note, Slot::Sheet, Slot::Pop];
         // An open panel covers its neighbours.
         let (open, rest): (Vec<_>, Vec<_>) = self.bar.iter().filter(|b| self.side.shows(b.0)).partition(|b| !matches!(b.1.what, What::Island(_)));
         slots.extend(open.into_iter().chain(rest).map(|b| Slot::Bar(b.0)));
@@ -1063,13 +1091,16 @@ impl Overlay {
         let _ = self.lens.follow((x - left) * self.scale);
     }
 
-    pub fn levels(&self, v: &[f32; 5], time: Duration) {
-        for (_, s) in &self.bar {
+    pub fn levels(&self, v: &smooth_platform::audio::Levels, time: Duration) {
+        for s in self.bar.iter().map(|b| &b.1).chain(&self.pop) {
             s.page.levels(v, time);
         }
     }
     pub fn has_wave(&self) -> bool {
-        self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave())
+        self.bar.iter().any(|b| self.side.shows(b.0) && b.1.page.has_wave()) || self.has_halo()
+    }
+    pub fn has_halo(&self) -> bool {
+        self.pop.as_ref().is_some_and(|s| s.page.has_halo())
     }
 
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
@@ -1243,7 +1274,7 @@ impl Overlay {
     fn clear_frost(&mut self) {
         if self.frost.is_empty() { return; }
         self.frost.clear();
-        for s in self.bar.iter().map(|b| &b.1).chain(self.pop.iter()).chain(self.sheet.iter()).chain(self.menu.iter()).chain(self.tip.iter()) {
+        for s in self.bar.iter().map(|b| &b.1).chain(self.pop.iter()).chain(self.sheet.iter()).chain(self.menu.iter()).chain(self.tip.iter()).chain(self.note.iter()).chain(self.gauge.iter()) {
             s.glass.native_underlay(false);
         }
     }
@@ -1256,7 +1287,7 @@ impl Overlay {
         }
         let mut next = None;
         let mut count = 0;
-        for s in self.bar.iter().map(|b| &b.1).chain(self.pop.iter()).chain(self.sheet.iter()).chain(self.menu.iter()).chain(self.tip.iter()) {
+        for s in self.bar.iter().map(|b| &b.1).chain(self.pop.iter()).chain(self.sheet.iter()).chain(self.menu.iter()).chain(self.tip.iter()).chain(self.note.iter()).chain(self.gauge.iter()) {
             let island = matches!(s.what, What::Island(_));
             s.glass.panel_rim(island);
             if island || s.glass.joined().is_some() { s.glass.native_underlay(false); continue; }
@@ -1294,7 +1325,7 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo, &mut self.note, &mut self.gauge].into_iter().flatten()) {
             soon(s.tick(now));
         }
         self.leaving.retain_mut(|(s, c)| {

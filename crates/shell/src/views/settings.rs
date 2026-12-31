@@ -23,6 +23,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
+        Page::Snippets => (g::TEXT, tr("Snippets")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
@@ -254,7 +255,7 @@ fn rows(l: &mut List, p: Page) {
             }
             l.switch(tr("Permanent mode"), if p.busy { tr("Windows asks for permission") } else { tr("Stops Explorer at sign-in to save RAM and CPU") }, p.on, Act::Permanent(!p.on));
             if p.fixed() {
-                l.note(tr("To recover Explorer, hold left Shift + left Ctrl at sign-in, or run rollback.bat from the Smooth folder in Program Files."));
+                l.note(tr("To recover Explorer, hold left Shift + left Ctrl at sign-in, or run rollback.bat from the Zerolestia folder in Program Files."));
             }
             if !p.fixed() {
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
@@ -265,7 +266,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Replace File Explorer"), tr("Folders and Win+E open the built-in file manager"), cfg.general.own_files, |c| c.general.own_files ^= true);
             }
             let snip = cfg.general.smooth_snip.unwrap_or(st.permanent.active);
-            l.toggle(tr("Smooth screenshots"), tr("Win+Shift+S without the Windows notification"), snip,
+            l.toggle(tr("Zerolestia screenshots"), tr("Win+Shift+S without the Windows notification"), snip,
                 if snip { |c| c.general.smooth_snip = Some(false) } else { |c| c.general.smooth_snip = Some(true) });
             let hold = crate::parts::hold_preview().exists();
             l.switch(tr("Hold Space for preview"), tr("Off: press Space again to close"), hold, Act::HoldPreview(!hold));
@@ -289,11 +290,23 @@ fn rows(l: &mut List, p: Page) {
                 l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
             }
             accent(l);
+            colours(l);
+            l.toggle(tr("Colour everything"), tr("Surfaces and letters too, not only what stands out"), cfg.look.whole, |c| c.look.whole ^= true);
+            let at = if cfg.look.pictures.is_empty() { tr("Those of Windows") } else { &cfg.look.pictures };
+            l.button(tr("Folder with wallpapers"), at, tr("Choose…"), Act::Pictures);
+            if !cfg.look.pictures.is_empty() {
+                l.button(tr("Without a folder of your own"), "", tr("Remove"), Act::Set(Rc::new(|c| c.look.pictures.clear())));
+            }
             l.field(tr("Typeface"), "", Field::Font, "Segoe UI");
             l.section(tr("Motion"));
             l.pick(tr("Character"), "", picks!(cfg.look.style, look.style; tr("Springy") => MotionStyle::Springy, tr("Calm") => MotionStyle::Calm));
             l.pick(tr("Speed"), "", picks!(cfg.look.speed, look.speed; tr("Relaxed") => MotionSpeed::Relaxed, tr("Normal") => MotionSpeed::Normal, tr("Snappy") => MotionSpeed::Snappy));
             l.toggle(tr("Genie effect"), tr("Animate active windows closed or minimised from Zerolestia"), cfg.look.genie, |c| c.look.genie ^= true);
+            let own = &cfg.look.mascot;
+            l.button(tr("Your picture beside the music"), if own.is_empty() { tr("It may be a GIF; it is in the dashboard") } else { own }, tr("Choose…"), Act::Mascot);
+            if !own.is_empty() {
+                l.button(tr("Without a picture"), "", tr("Remove"), Act::Set(Rc::new(|c| c.look.mascot.clear())));
+            }
             l.toggle(tr("Scroll long titles"), "", cfg.look.marquee, |c| c.look.marquee ^= true);
             l.toggle(tr("Colour from the album cover"), "", cfg.look.album_colour, |c| c.look.album_colour ^= true);
             if !st.look.animations {
@@ -315,6 +328,7 @@ fn rows(l: &mut List, p: Page) {
                 l.note(tr("The dashboard comes out across from the bar; notifications and quick settings, from the right side."));
                 l.toggle(tr("Open panels by pointing at the edge"), "", cfg.frame.hover, |c| c.frame.hover ^= true);
                 l.toggle(tr("Open panels by clicking or pulling the edge"), "", cfg.frame.drag, |c| c.frame.drag ^= true);
+                l.toggle(tr("Small panels at its side"), tr("Notifications, the volume and the power buttons"), cfg.frame.small, |c| c.frame.small ^= true);
             }
             l.section(tr("Position"));
             l.pick(tr("Start"), "", picks!(cfg.bar.start_on_left, bar.start_on_left; tr("Left") => true, tr("Right") => false));
@@ -411,10 +425,15 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Timer and focus"), "", cfg.home.timer, |c| c.home.timer ^= true);
             l.toggle(tr("Stash"), tr("Remembers what you copied"), cfg.home.stash, |c| c.home.stash ^= true);
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
+            l.toggle(tr("Notes"), "", cfg.home.jots, |c| c.home.jots ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
+            l.pick(tr("Sessions"), tr("With a break in between"), picks!(cfg.home.focus_rounds, home.focus_rounds; "1" => 1, "2" => 2, "3" => 3, "4" => 4, "6" => 6, "8" => 8));
+            if cfg.home.focus_rounds > 1 {
+                l.pick(tr("Break"), tr("Every fourth one is three times as long"), picks!(cfg.home.focus_break, home.focus_break; "3" => 3, "5" => 5, "10" => 10, "15" => 15));
+            }
         }
         Page::Search => {
             l.section(tr("Search"));
@@ -424,12 +443,27 @@ fn rows(l: &mut List, p: Page) {
                 "",
                 picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave),
             );
-            l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
+            let all = cfg.search.files && cfg.search.everywhere;
+            l.toggle(tr("Find files"), if all { "" } else { tr("Uses the index Windows already keeps") }, cfg.search.files, |c| c.search.files ^= true);
+            if cfg.search.files {
+                l.toggle(tr("On the whole computer"), tr("With hidden folders such as AppData; your own files come first"), cfg.search.everywhere, |c| c.search.everywhere ^= true);
+            }
+            if all {
+                for p in &cfg.search.skip {
+                    let k = p.clone();
+                    l.button(p, tr("Not searched"), tr("Search again"), Act::Set(Rc::new(move |c| c.search.skip.retain(|x| *x != k))));
+                }
+                l.note(tr("To leave a folder out, find it and choose “Do not search here”."));
+            }
             l.section(tr("Start"));
-            l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
+            l.pick(tr("Style"), "", picks!(cfg.search.list, search.list; tr("List") => true, tr("Tiles") => false));
+            if !cfg.search.list {
+                l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
+            }
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
+            l.note(tr("Type > for commands: another wallpaper, light or dark, lock, shut down."));
         }
         Page::Alerts => {
             l.section(tr("Notifications"));
@@ -465,6 +499,10 @@ fn rows(l: &mut List, p: Page) {
             if cfg.frame.on {
                 l.toggle("Win+W", tr("Dashboard"), cfg.frame.key, |c| c.frame.key ^= true);
             }
+            l.toggle("Win+Alt+← → ↑ ↓", tr("Puts the window in front in a half, a third or on another screen"), cfg.general.arrange_keys, |c| c.general.arrange_keys ^= true);
+            if cfg.general.arrange_keys {
+                l.note(&crate::search::spots().iter().map(|(name, _, _, key)| format!("Win+Alt+{key}  {}", tr(name))).collect::<Vec<_>>().join("  ·  "));
+            }
             l.toggle(tr("Volume keys"), tr("The pill shows the volume instead of the Windows bubble"), cfg.general.media_keys, |c| c.general.media_keys ^= true);
             l.toggle(
                 "Win+V",
@@ -485,7 +523,9 @@ fn rows(l: &mut List, p: Page) {
                 ("Win + V", tr("What you copied")),
                 ("Win + Ctrl + V", tr("Sound")),
                 ("Alt + Tab", tr("Switch windows")),
+                ("Win + Alt + …", if cfg.general.arrange_keys { tr("Arrange the window in front") } else { "" }),
                 ("Ctrl + ↵", tr("Open a result as administrator")),
+                ("Ctrl + K", tr("All that can be done with a result")),
                 ("Esc", tr("Close")),
             ].into_iter().filter(|s| !s.1.is_empty()) {
                 if let Some(q) = l.row(t, "", 190.0) {
@@ -496,6 +536,24 @@ fn rows(l: &mut List, p: Page) {
                 }
             }
             l.note(tr("While a window that runs as administrator is in front, Windows keeps these keys to itself."));
+        }
+        Page::Snippets => {
+            l.toggle(tr("Write them while typing"), tr("In any program. What you type is not kept, and passwords are left alone"), cfg.snippets.expand, |c| c.snippets.expand ^= true);
+            if !cfg.snippets.list.is_empty() {
+                l.section(tr("Yours"));
+            }
+            for (i, s) in cfg.snippets.list.iter().enumerate().filter(|(i, _)| st.snippet != Some(*i)) {
+                l.button(&s.key, &s.text, tr("Change"), Act::Snippet(Some(i)));
+            }
+            l.section(if st.snippet.is_some() { tr("Change") } else { tr("A new one") });
+            l.field(tr("Short word"), tr("Better with a sign in front, so that it is not typed by accident"), Field::Word, ";mail");
+            l.field(tr("What it becomes"), "{date} {time} {clipboard} {enter}", Field::Words, tr("Text"));
+            l.button(if st.snippet.is_some() { tr("Save the changes") } else { tr("Add a snippet") }, "", if st.snippet.is_some() { tr("Save") } else { tr("Add") }, Act::SnippetSave);
+            if st.snippet.is_some() {
+                l.button(tr("Leave it as it was"), "", tr("Cancel"), Act::Snippet(None));
+                l.button(tr("Remove it"), "", tr("Remove"), Act::SnippetGone);
+            }
+            l.note(tr("{date} and {time} are today’s, {clipboard} is what you copied last, {enter} begins a new line. In Start, ! lists them all."));
         }
         Page::Feeds => {
             l.section(tr("Weather"));
@@ -523,6 +581,10 @@ fn rows(l: &mut List, p: Page) {
                 );
             }
             l.field(tr("Add a calendar"), tr("Private .ics address from Google, Outlook or Apple"), Field::Calendar, "https://…");
+            l.section(tr("Music"));
+            l.toggle(tr("Synced lyrics"), tr("Title and artist of what you play are sent to lrclib.net"), cfg.feeds.lyrics, |c| c.feeds.lyrics ^= true);
+            l.section(tr("Programs"));
+            l.toggle(tr("Look for updates of programs"), tr("Asks winget and Scoop, at most every six hours"), cfg.feeds.programs, |c| c.feeds.programs ^= true);
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
@@ -533,6 +595,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("Only what you switch on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(tr("Synced lyrics, if you switch them on: title and artist of what you play go to lrclib.net."));
             l.note(tr("Auto-update asks GitHub for new versions. Nothing about you is sent. It can be switched off under About."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
@@ -541,6 +604,9 @@ fn rows(l: &mut List, p: Page) {
             let ready = matches!(st.update, crate::update::Stage::Ready(_));
             let version = format!("{} {}", tr("Version"), env!("CARGO_PKG_VERSION"));
             l.button(&version, &st.update.text(cfg.general.updates), if ready { tr("Install now") } else { tr("Check now") }, Act::Update);
+            if st.install.is_some() {
+                l.button(tr("Install on this computer"), tr("A place among your programs, and a way to remove it"), tr("Install"), Act::Install);
+            }
             l.toggle(tr("Auto-update"), tr("New versions install themselves while you are away"), cfg.general.updates, |c| c.general.updates ^= true);
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             if !st.permanent.fixed() {
@@ -581,6 +647,71 @@ fn accent(l: &mut List) {
             _ => hex,
         };
         l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+    }
+}
+/// Colours that are not among those above: the ones that were added, and a way to add another one.
+fn colours(l: &mut List) {
+    let st = l.ui.st;
+    let own = &st.cfg.look.colours;
+    let sub = if own.is_empty() { tr("Add any colour you like") } else { tr("A right click removes one") };
+    if let Some(q) = l.row(tr("Your own colours"), sub, (own.len() + 1) as f32 * 31.0) {
+        let c = l.ui.c;
+        let mut x = q.right();
+        let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
+        l.ui.p.circle(r.cx(), r.cy(), 10.5, if st.mix.is_some() { c.accent } else { c.track });
+        l.ui.p.icon(g::ADD, r, 11.0, if st.mix.is_some() { c.on_accent } else { c.text });
+        l.ui.spot(r, tr("Add a colour"), 13.0, Act::Mix(st.mix.is_none())).tip = Some(tr("Add a colour").into());
+        for hex in own.iter().rev() {
+            x -= 31.0;
+            let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
+            let on = *hex == st.cfg.look.accent && st.mix.is_none();
+            l.ui.p.circle(r.cx(), r.cy(), 10.0, smooth_core::color::Color::parse(hex).unwrap_or(st.accent));
+            // One like the glass would not be seen.
+            l.ui.p.ring(r.cx(), r.cy(), 10.0, 1.0, 1.0, c.line, c.line);
+            if on {
+                l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
+            }
+            let (take, drop) = (hex.clone(), hex.clone());
+            let s = l.ui.spot(r, hex, 13.0, Act::Set(Rc::new(move |c| c.look.accent = take.clone())));
+            s.role = Role::Radio(on);
+            s.alt = Act::Set(Rc::new(move |c| c.look.drop_colour(&drop)));
+            s.tip = Some(hex.clone());
+        }
+    }
+    let Some((h, s, v)) = st.mix else { return };
+    use smooth_core::color::Color;
+    let now = Color::from_hsl(h, s, v);
+    let add = tr("Add");
+    let w = l.ui.p.measure(add, 13.0, 600) + 32.0;
+    if let Some(mut q) = l.row(tr("New colour"), "", w + 236.0) {
+        let c = l.ui.c;
+        l.ui.button(q.cut_right(w).center(w, 32.0), None, add, Kind::Primary, Act::MixDone);
+        q.cut_right(8.0);
+        let label = tr("Take a colour from the screen");
+        l.ui.icon_button(q.cut_right(32.0).center(32.0, 32.0), g::PICKER, label, Act::MixPick).tip = Some(label.into());
+        q.cut_right(8.0);
+        l.ui.field(q.cut_right(112.0).center(112.0, 34.0), Field::Colour, "#rrggbb", None, 13.0);
+        q.cut_right(10.0);
+        let r = q.cut_right(56.0).center(56.0, 34.0);
+        l.ui.p.fill(r, 12.0, now);
+        l.ui.p.stroke(r, 12.0, 1.0, c.line);
+    }
+    let hues: Vec<_> = (0..=12).map(|i| (i as f32 / 12.0, Color::from_hsl(i as f32 * 30.0, s.max(0.35), v.clamp(0.35, 0.75)))).collect();
+    let pale = [(0.0, Color::from_hsl(h, 0.0, v)), (1.0, Color::from_hsl(h, 1.0, v))];
+    let light = [(0.0, Color::BLACK), (0.5, Color::from_hsl(h, s, 0.5)), (1.0, Color::WHITE)];
+    for (name, stops, at, slide) in [(tr("Hue"), &hues[..], h / 359.0, Slide::Hue), (tr("Saturation"), &pale[..], s, Slide::Saturation), (tr("Lightness"), &light[..], v, Slide::Lightness)] {
+        let Some(q) = l.row(name, "", 320.0) else { continue };
+        let r = rect(q.right() - 320.0, q.cy() - 12.0, 320.0, 24.0);
+        l.ui.p.fill_gradient(r, 12.0, stops, true);
+        l.ui.p.stroke(r, 12.0, 1.0, l.ui.c.line);
+        let x = r.x + 12.0 + (r.w - 24.0) * at.clamp(0.0, 1.0);
+        l.ui.p.circle(x, r.cy(), 10.5, Color::BLACK.alpha(0.35));
+        l.ui.p.circle(x, r.cy(), 9.5, Color::WHITE);
+        l.ui.p.circle(x, r.cy(), 6.5, now);
+        let s = l.ui.spot(r, name, 12.0, Act::Slide(slide));
+        s.role = Role::Slider;
+        s.glow = None;
+        s.value = at.clamp(0.0, 1.0);
     }
 }
 

@@ -62,6 +62,40 @@ impl Color {
         let m = l - c / 2.0;
         Color { r: r + m, g: g + m, b: b + m, a: 1.0 }
     }
+    /// Lightness, colourfulness and hue as the eye sees them (OKLCH): the same lightness looks as light in every hue.
+    pub fn seen(self) -> (f32, f32, f32) {
+        let f = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+        let (r, g, b) = (f(self.r), f(self.g), f(self.b));
+        let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+        let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+        let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+        let a = 1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s;
+        let b = 0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s;
+        (0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s, a.hypot(b), b.atan2(a).to_degrees().rem_euclid(360.0))
+    }
+    /// The colour that is seen like that. As colourful as a screen can show it, if it cannot be that much.
+    pub fn as_seen(l: f32, c: f32, h: f32) -> Color {
+        let (sin, cos) = h.to_radians().sin_cos();
+        let at = |c: f32| {
+            let (a, b) = (c * cos, c * sin);
+            let l_ = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+            let m_ = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+            let s_ = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+            [4.076_741_7 * l_ - 3.307_711_6 * m_ + 0.230_969_94 * s_, -1.268_438 * l_ + 2.609_757_4 * m_ - 0.341_319_4 * s_, -0.004_196_086_3 * l_ - 0.703_418_6 * m_ + 1.707_614_7 * s_]
+        };
+        let fits = |c: f32| at(c).iter().all(|v| (-0.0005..=1.0005).contains(v));
+        let (mut lo, mut hi) = (0.0, c);
+        if fits(c) {
+            lo = c;
+        } else {
+            for _ in 0..14 {
+                let mid = (lo + hi) / 2.0;
+                if fits(mid) { lo = mid } else { hi = mid }
+            }
+        }
+        let [r, g, b] = at(lo).map(|v| { let v = v.clamp(0.0, 1.0); if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 } });
+        Color { r, g, b, a: 1.0 }
+    }
     pub fn hex(self) -> String {
         let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
         format!("#{:02x}{:02x}{:02x}", q(self.r), q(self.g), q(self.b))
@@ -203,6 +237,57 @@ impl Palette {
             }
         }
     }
+
+    /// Everything in the one hue of `accent`, and not only what stands out: surfaces, cards, lines and letters.
+    pub fn whole(dark: bool, accent: Color, strength: f32) -> Self {
+        let plain = Self::new(dark, accent, strength);
+        let (_, c, h) = accent.seen();
+        // A grey wallpaper stays grey, a bright one does not shout.
+        let k = (c / 0.10).clamp(0.0, 1.0);
+        let tone = |l: f32, c: f32| Color::as_seen(l, c * k, h);
+        if dark {
+            // Lies over the surface, so that glass stays glass.
+            let ink = tone(0.86, 0.075);
+            let (accent, base) = (tone(0.80, 0.115), tone(0.185, 0.022));
+            Self {
+                text: tone(0.945, 0.014),
+                dim: tone(0.84, 0.032).alpha(0.86),
+                faint: tone(0.82, 0.040).alpha(0.58),
+                card: ink.alpha(0.075),
+                track: ink.alpha(0.16),
+                well: ink.alpha(0.085),
+                raised: ink.alpha(0.24),
+                glow: ink.alpha(0.085),
+                line: ink.alpha(0.13),
+                accent,
+                on_accent: tone(0.27, 0.070),
+                tint: (base.alpha(plain.tint.0.a), tone(0.165, 0.024).alpha(plain.tint.1.a)),
+                solid: base,
+                rim: ink.alpha(0.18),
+                ..plain
+            }
+        } else {
+            let ink = tone(0.56, 0.130);
+            let (accent, base) = (tone(0.45, 0.105), tone(0.972, 0.012));
+            Self {
+                text: tone(0.25, 0.024),
+                dim: tone(0.36, 0.036).alpha(0.86),
+                faint: tone(0.40, 0.040).alpha(0.62),
+                card: ink.alpha(0.085),
+                track: ink.alpha(0.20),
+                well: ink.alpha(0.10),
+                raised: tone(0.995, 0.004).alpha(0.92),
+                glow: ink.alpha(0.09),
+                line: ink.alpha(0.17),
+                accent,
+                on_accent: Color::WHITE,
+                tint: (base.alpha(plain.tint.0.a), tone(0.955, 0.020).alpha(plain.tint.1.a)),
+                solid: base,
+                rim: tone(0.985, 0.008).alpha(0.7),
+                ..plain
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -232,6 +317,36 @@ mod tests {
         assert!(!(20.0..=330.0).contains(&h), "{h}");
         assert_eq!(accent(&img(0x404040, 100)), None);
         assert_eq!(accent(&[]), None);
+    }
+    #[test]
+    fn a_colour_is_seen_as_what_it_was_made_of() {
+        for c in [0x336699, 0xffcc00, 0x10ff80, 0xd76689, 0x7f7f7f, 0xffffff, 0x000000] {
+            let (l, k, h) = rgb(c).seen();
+            assert_eq!(Color::as_seen(l, k, h).hex(), rgb(c).hex());
+        }
+        // More than a screen can show: the same hue and lightness, less of it.
+        let (l, c, h) = Color::as_seen(0.8, 0.4, 260.0).seen();
+        assert!((l - 0.8).abs() < 0.01 && c < 0.15 && (h - 260.0).abs() < 2.0, "{l} {c} {h}");
+    }
+    /// What is seen where `top` lies over `under`.
+    fn over(top: Color, under: Color) -> Color {
+        under.mix(top.alpha(1.0), top.a).alpha(1.0)
+    }
+    #[test]
+    fn everything_in_one_hue_can_still_be_read() {
+        for accent in (0..360).step_by(15).map(|h| vivid(Color::from_hsl(h as f32, 0.9, 0.4))).chain([rgb(0x9a9a9a), rgb(0xffffff)]) {
+            for dark in [true, false] {
+                let p = Palette::whole(dark, accent, 0.7);
+                let card = over(p.card, p.solid);
+                for (name, c, least) in [("text", p.text, 9.0), ("dim", p.dim, 4.5), ("faint", p.faint, 3.0), ("accent", p.accent, 4.5), ("bad", p.bad, 3.0)] {
+                    let is = over(c, card).contrast(card);
+                    assert!(is >= least, "{name} {is} dark {dark} {}", accent.hex());
+                }
+                assert!(p.on_accent.contrast(p.accent) >= 4.5, "{}", accent.hex());
+            }
+        }
+        let grey = Palette::whole(true, rgb(0x9a9a9a), 0.7);
+        assert!(grey.solid.seen().1 < 0.002 && grey.accent.seen().1 < 0.002);
     }
     #[test]
     fn text_is_readable_on_every_accent() {

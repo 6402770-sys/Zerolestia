@@ -609,7 +609,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(10.0);
             f.add(28.0, |ui, r| {
                 ui.p.ring(r.cx(), r.cy(), 12.0, 3.0, left / t.total.max(1) as f32, c.accent, c.track);
-                ui.p.icon(if t.focus { g::FOCUS } else { g::TIMER }, r, 11.0, c.dim);
+                ui.p.icon(if t.focus { g::FOCUS } else if t.rest { g::CUP } else { g::TIMER }, r, 11.0, c.dim);
             });
             f.gap(10.0);
             f.sized(&countdown(left.ceil() as i64), &countdown(t.total), 15.0, 600, c.text);
@@ -619,6 +619,8 @@ fn pill(f: &mut Flow, st: &State) {
                     tr("Paused")
                 } else if t.focus {
                     tr("Focus")
+                } else if t.rest {
+                    tr("Break")
                 } else {
                     tr("Timer")
                 },

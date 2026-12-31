@@ -136,7 +136,10 @@ fn main() {
                 let mut x = wallpaper::pixels(&p, 320, 180);
                 println!("accent {:?}", smooth_core::color::accent(&x.rgba()).map(|c| c.hex()));
                 x.blur(8);
-                println!("{} choices", wallpaper::choices(60).len());
+                for c in wallpaper::choices("", 60) {
+                    let p = wallpaper::pixels(&wallpaper::Picture::File(c.picture), 320, 180);
+                    println!("{:?} {} {}", smooth_core::color::accent(&p.rgba()).map(|c| c.hex()), c.name, engine::is_one(&c.path));
+                }
             }
             "web" => println!("{:?}", web::get("https://api.open-meteo.com/v1/forecast?latitude=52&longitude=21&current=temperature_2m").map(|t| t.len())),
             "privacy" => {

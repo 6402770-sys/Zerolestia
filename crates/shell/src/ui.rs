@@ -29,6 +29,10 @@ pub mod g {
     pub const BELL: char = '\u{EA8F}';
     pub const CALENDAR: char = '\u{E787}';
     pub const ADD: char = '\u{E710}';
+    pub const DOCK_LEFT: char = '\u{E90C}';
+    pub const DOCK_RIGHT: char = '\u{E90D}';
+    pub const DOCK_BOTTOM: char = '\u{E90E}';
+    pub const FULL: char = '\u{E740}';
     pub const DELETE: char = '\u{E74D}';
     pub const PIN: char = '\u{E718}';
     pub const UNPIN: char = '\u{E77A}';
@@ -56,6 +60,14 @@ pub mod g {
     pub const DISK: char = '\u{EDA2}';
     pub const NETWORK: char = '\u{E968}';
     pub const HEADPHONES: char = '\u{E7F6}';
+    pub const CUP: char = '\u{EC32}';
+    pub const MIC_OFF: char = '\u{F781}';
+    pub const PACKAGE: char = '\u{E7B8}';
+    pub const JOT: char = '\u{E70B}';
+    pub const WORDS: char = '\u{ED1E}';
+    pub const STAR: char = '\u{E734}';
+    pub const STARRED: char = '\u{E735}';
+    pub const SHUFFLE: char = '\u{E8B1}';
     pub const SPEAKER: char = '\u{E7F5}';
     pub const KEYBOARD: char = '\u{E765}';
     pub const PERSON: char = '\u{E77B}';
@@ -144,6 +156,8 @@ pub enum Drawn {
     Dot(Color),
     /// The mark of Start.
     Mark,
+    /// A picture with round corners, that much smaller than its place.
+    Photo(Rc<Bitmap>, f32, f32),
 }
 impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
@@ -152,9 +166,21 @@ impl PartialEq for Drawn {
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
+            // Its size is not painted anew.
+            (Drawn::Photo(a, x, _), Drawn::Photo(b, y, _)) => Rc::ptr_eq(a, b) && x == y,
             _ => false,
         }
     }
+}
+
+/// The words of a song, and how far it is.
+#[derive(Clone)]
+pub struct Song {
+    pub sheet: Rc<smooth_compose::verses::Sheet>,
+    pub at: Option<usize>,
+    pub now: f64,
+    pub playing: bool,
+    pub color: Color,
 }
 
 /// Everything a view declares besides what it paints.
@@ -163,12 +189,24 @@ pub struct Out {
     pub spots: Vec<Spot>,
     /// Where the scrolled part goes and how tall it is.
     pub body: Option<(Rect, f32)>,
+    /// How far down the scrolled part goes by itself, whenever this changes.
+    pub follow: Option<f32>,
+    /// The scrolled part is painted again only when this is another one.
+    pub still: Option<u64>,
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
+    /// The marker is all of this colour, and not only a line around.
+    pub marker: Option<Color>,
+    /// Pictures that take turns.
+    pub flip: Option<(Rect, Rc<Vec<(Rc<Bitmap>, u32)>>)>,
+    /// Rays that move with the sound: how far from the middle they begin.
+    pub halo: Option<(Rect, f32, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
+    /// Words that light up as they are sung, on the scrolled part. Nothing else is painted there.
+    pub song: Option<Song>,
     /// Text too long for its place: it scrolls by.
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// Text fields: where the text starts, how wide it is, its size.
@@ -307,7 +345,18 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
-        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
+        let a = r.inset(3.0, 3.0);
+        let mut cells = a.columns(items.len(), 3.0);
+        let words: Vec<f32> = items.iter().map(|i| self.p.measure(&i.0, 12.5, 600) + 10.0).collect();
+        if cells.iter().zip(&words).any(|(c, w)| *w > c.w) {
+            // Where one has more to say than fits, the room goes by what each of them needs.
+            let free = (a.w - 3.0 * (items.len() - 1) as f32 - words.iter().sum::<f32>()) / items.len() as f32;
+            let mut x = a.x;
+            for (c, w) in cells.iter_mut().zip(&words) {
+                *c = rect(x, a.y, w + free, a.h);
+                x += w + free + 3.0;
+            }
+        }
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
                 self.p.fill(cell, 9.5, self.c.raised);
@@ -319,7 +368,7 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
         let on = self.st.field == Some(f);
-        self.p.fill(r, (r.h / 2.0).min(if f == Field::Search { 19.0 } else { 14.0 }), if on { self.c.raised } else { self.c.well });
+        self.p.fill(r, (r.h / 2.0).min(if f == Field::Search && !self.st.cfg.search.list { 24.0 } else { 14.0 }), if on { self.c.raised } else { self.c.well });
         let mut a = r.inset(14.0, 0.0);
         if let Some(gl) = glyph {
             self.p.icon(gl, a.cut_left(18.0), 15.0, self.c.dim);
@@ -418,6 +467,7 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
+        Drawn::Photo(b, q, _) => p.image(b, r, *q, 1.0),
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         // Four drops around a point.
         Drawn::Mark => {

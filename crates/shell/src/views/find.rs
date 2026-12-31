@@ -2,6 +2,7 @@
 //! It finds the same as Start does. There is nothing here until its key is pressed: no window, no timer, no list of its own.
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::class::Class;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
@@ -33,10 +34,10 @@ fn searching(st: &State) -> bool {
 }
 /// What a result is listed under.
 fn group(h: &Hit) -> &'static str {
-    match h.kind {
-        k if k == tr("App") => tr("Apps"),
-        k if k == tr("File") || k == tr("Folder") => tr("Files"),
-        k => k,
+    match h.class {
+        Class::Apps => tr("Apps"),
+        Class::All if h.kind != tr("File") => h.kind,
+        _ => tr("Files"),
     }
 }
 /// The results in the order they are shown, by their number: the best one, then the others group by group. The groups come in the
@@ -148,7 +149,8 @@ fn row(ui: &mut Ui, r: Rect, i: usize, best: bool, k: f32) {
 mod tests {
     use super::*;
     fn hit(title: &str, kind: &'static str) -> Hit {
-        Hit { title: title.into(), sub: String::new(), icon: IconRef::Glyph(g::FILE), act: Act::None, kind, more: vec![], score: 0 }
+        let class = match kind { "App" => Class::Apps, "Folder" => Class::Folders, "File" => Class::Others, _ => Class::All };
+        Hit { title: title.into(), sub: String::new(), icon: IconRef::Glyph(g::FILE), act: Act::None, kind, class, group: "", more: vec![], score: 0 }
     }
     #[test]
     fn the_best_comes_first_and_the_rest_in_groups() {

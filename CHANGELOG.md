@@ -1,4 +1,20 @@
-# Changes
+# Cambios
+
+## 0.1.0 (en prueba)
+
+La primera versión de Zerolestia, a partir de Smooth Desktop 1.0.5.
+
+- Un marco alrededor de la pantalla, del que salen los paneles. La barra puede ir unida a él, con píldoras o con islas.
+- Panel de arriba (General, Música, Rendimiento y Clima) y panel de la derecha (notificaciones, ajustes rápidos, notas).
+- Inicio y búsqueda de cualquier archivo o carpeta de la PC, por categorías y con vista previa.
+- Snippets, ordenar ventanas, unidades en la calculadora, todas las acciones con Ctrl+K y recorrer carpetas desde Inicio.
+- Letra de las canciones palabra por palabra, colores propios y fondos de Wallpaper Engine.
+- Se instala desde la bienvenida. `runs.txt`, en la carpeta de datos, anota cuándo se abrió, por qué se cerró y cuánto gastó.
+- Ícono propio.
+
+---
+
+Lo que sigue es la historia de Smooth Desktop hasta el punto de partida.
 
 ## 1.0.5
 

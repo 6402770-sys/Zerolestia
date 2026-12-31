@@ -199,6 +199,16 @@ impl Layer {
     pub fn stale(&self) -> bool {
         self.painted.get() != self.gfx.generation()
     }
+    /// The same pixels again, beginning at this one of them.
+    pub fn window(&self, x: f32, y: f32) -> Result<CompositionSurfaceBrush> {
+        let b = self.gfx.compositor.CreateSurfaceBrush()?;
+        b.SetSurface(&self.brush.Surface()?)?;
+        b.SetStretch(CompositionStretch::None)?;
+        b.SetHorizontalAlignmentRatio(0.0)?;
+        b.SetVerticalAlignmentRatio(0.0)?;
+        b.SetOffset(Vector2 { X: -x, Y: -y })?;
+        Ok(b)
+    }
     pub fn brush(&self) -> &CompositionSurfaceBrush {
         &self.brush
     }
