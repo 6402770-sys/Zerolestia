@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Le pone la identidad de Zerolestia a un árbol de Smooth Desktop. Es repetible: correrlo dos veces no cambia nada.
+# Gives a tree of Smooth Desktop the identity of Zerolestia. It can be repeated: running it twice changes nothing.
 #
-# Sirve para traer novedades de upstream con pocos conflictos: aplicarlo primero sobre upstream/main en una rama
-# aparte y recién después mezclar esa rama (ver docs/PLAN.md, "Traer cambios de upstream").
+# It helps to bring news from upstream with few conflicts: apply it to upstream/main on a separate branch first,
+# and only then merge that branch (see docs/PLAN.md, "Bringing changes from upstream").
 #
-# Nada de lo que Windows ve puede coincidir con un Smooth Desktop instalado: exe, carpeta de datos, mutex, clases de
-# ventana, mensajes registrados, tareas programadas y claves del registro. Los nombres de los crates (smooth-*) quedan.
+# Nothing Windows sees may coincide with an installed Smooth Desktop: exe, data folder, mutex, window classes,
+# registered messages, scheduled tasks and registry keys. The names of the crates (smooth-*) stay.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,17 +16,17 @@ perl -CSD -Mutf8 -i -pe '
   s/Smooth Desktop/Zerolestia/g;
   s/SmoothDesktop/Zerolestia/g;
   s/smooth-desktop/zerolestia/g;
-  # Ayudantes con otro prefijo: el código busca los procesos propios por "empieza con zerolestia".
+  # Helpers get another prefix: the code finds its own processes by "starts with zerolestia".
   s/\bsmooth-(shell|keys)\b/zero-$1/g;
   s/\bSmooth-Shell\b/Zero-Shell/g;
   s/smooth-(apps-watch|arguments|update|probe)-/zerolestia-$1-/g;
-  # Clases de ventana, propiedades, mensajes y mutex: siempre adentro de una cadena.
+  # Window classes, properties, messages and mutexes: always inside a string.
   s/"Smooth(?=[A-Z])/"Zerolestia/g;
   s/(Local\\{1,2})Smooth(?=[A-Z])/$1Zerolestia/g;
   s/"Smooth (keys|test|Screenshot)/"Zerolestia $1/g;
   s/(Program Files\\{1,2})Smooth(?=\\)/$1Zerolestia/g;
   s/folder\("ProgramFiles", "Smooth"\)/folder("ProgramFiles", "Zerolestia")/g;
-  # Lo que Files y Task Manager comparten entre procesos.
+  # What Files and Task Manager share between processes.
   s/(Local\\{1,2})(WinRust|RTaskMgr)/$1Zerolestia-$2/g;
   s/"RTaskMgr-(Activate-Window|Main-Window)/"Zerolestia-RTaskMgr-$1/g;
   s/\bSoftware(\\{1,2})WinRust\b/Software$1Zerolestia$1WinRust/g;

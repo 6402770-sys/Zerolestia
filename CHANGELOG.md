@@ -1,20 +1,20 @@
-# Cambios
+# Changes
 
-## 0.1.0 (en prueba)
+## 0.1.0 (being tested)
 
-La primera versión de Zerolestia, a partir de Smooth Desktop 1.0.5.
+The first version of Zerolestia, based on Smooth Desktop 1.0.5.
 
-- Un marco alrededor de la pantalla, del que salen los paneles. La barra puede ir unida a él, con píldoras o con islas.
-- Panel de arriba (General, Música, Rendimiento y Clima) y panel de la derecha (notificaciones, ajustes rápidos, notas).
-- Inicio y búsqueda de cualquier archivo o carpeta de la PC, por categorías y con vista previa.
-- Snippets, ordenar ventanas, unidades en la calculadora, todas las acciones con Ctrl+K y recorrer carpetas desde Inicio.
-- Letra de las canciones palabra por palabra, colores propios y fondos de Wallpaper Engine.
-- Se instala desde la bienvenida. `runs.txt`, en la carpeta de datos, anota cuándo se abrió, por qué se cerró y cuánto gastó.
-- Ícono propio.
+- A frame around the screen, out of which the panels come. The bar can be united with it, or made of pills or islands.
+- A top panel (Overview, Music, Performance and Weather) and a right one (notifications, quick settings, notes).
+- Start and a search for any file or folder on the PC, by category and with a preview.
+- Snippets, arranging windows, units in the calculator, every action with Ctrl+K, and walking through folders from Start.
+- Song lyrics word by word, own colours, and wallpapers of Wallpaper Engine.
+- It installs itself from the welcome. `runs.txt`, in the data folder, says when it opened, why it ended and what it used.
+- An icon of its own.
 
 ---
 
-Lo que sigue es la historia de Smooth Desktop hasta el punto de partida.
+What follows is the history of Smooth Desktop up to the starting point.
 
 ## 1.0.5
 

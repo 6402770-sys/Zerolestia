@@ -1,125 +1,125 @@
 # HANDOFF
 
-Leer esto primero. Se actualiza al cerrar cada tarea.
+Read this first. Updated at the end of every task.
 
-## Estado (2026-12-30)
-F0 a F5 hechas y confirmadas por el usuario. **F6 en curso**: falta la semana de uso diario. F7 (barra vertical) no empezó: esperar a que el usuario la pida.
+**Language:** everything in the repository is in English (files, commit messages, pictures, description), by the user's decision. The chat with the user is in Spanish.
 
-F6, primera versión estable (el usuario decidió: instalarlo con arranque, apagar el arranque de Smooth, repo público, ícono propio y **no** importar ajustes de otros programas):
-- **Instalar desde la interfaz.** La última pantalla de la bienvenida y Configuración > Acerca de lo ofrecen si la copia no es la instalada (`State::install`, `Act::{WillInstall,Install}`,
-  `install::{here,begin}`). La copia se escribe con otro nombre y recién entonces reemplaza a la anterior.
-- **`runs.txt`** en la carpeta de datos: cuándo abrió, por qué cerró y cuánto gastó (`core/src/diary.rs`, `shell/src/diary.rs`; `App::quit` recibe el motivo). El vigilante (`guard.rs`)
-  agrega el código con que terminó, también si algo lo mató. Es lo que hay que mirar durante la semana.
-- **Ícono propio:** una esfera con marea y luna (`res/zerolestia.ico`, y `views/welcome.rs`, `mark`, con el color de acento). Se eligió entre otros; una Z quedó descartada.
-- Traducidos al español 29 textos heredados que estaban en inglés. En los otros 13 idiomas (salvo polaco) unos 24 siguen en inglés.
-- **Instalado en la PC del usuario** (2026-12-30, 23:22): corre desde `%LOCALAPPDATA%\Programs\Zerolestia`, arranca con Windows (tarea "Zerolestia") y la tarea de Smooth quedó desactivada, sin borrar nada.
-  Con la release: 36 MB y 0,06 %, recién abierto y con la PC en uso. Para actualizarlo: `cargo build -p smooth-shell --release` y `target\install-real.ps1` desde su terminal.
-- **Publicado** en https://github.com/6402770-sys/Zerolestia, rama `main`. Los commits van con el correo `noreply` de GitHub (configurado en este repo). Todavía sin release para descargar.
-- Prueba: `target\install-test.ps1` instala, actualiza encima y desinstala en una carpeta aparte. **No probado:** desinstalar la copia de verdad (cuadros de pregunta, quitar el arranque).
+## State (2026-12-30)
+F0 to F5 are done and confirmed by the user. **F6 is under way**: the week of daily use is still to come. F7 (vertical bar) has not begun: wait until the user asks for it.
 
-F5, las cinco cosas que eligió el usuario:
-- **Snippets.** `;correo` en cualquier programa se reemplaza por su texto (`{date}`, `{time}`, `{clipboard}`, `{enter}`); en Inicio, `!` los lista y Enter lo escribe
-  en la ventana de antes. Se editan en Configuración > Snippets. `core/src/snippets.rs` (qué se escribió, con tests) y `platform/src/typing.rs` (el que mira y escribe).
-  Un navegador, la primera vez que se le pregunta, contesta por toda la ventana y dice que no es contraseña: solo vale la respuesta de un campo donde se escribe; se insiste
-  hasta un segundo y, sin respuesta, no se escribe nada (`hidden`, `secret`, `meant`). Prueba aparte: `a_browser_says_what_its_fields_are` (`ZL_BROWSER` es la ruta del navegador).
-- **Ordenar ventanas.** `>` en Inicio (mitad, tercio, centrar, otra pantalla, siempre encima) y Win+Alt con flechas, 1 a 5, C, Enter, Retroceso, N y P. Los atajos vienen
-  **apagados**: Configuración > Atajos. `wins::arrange`, `keys::arranging`, `search::spots`.
-- **Unidades y bases** en la búsqueda: `10 km en millas`, `255 en hex`. `core/src/units.rs`.
-- **Ctrl+K** abre todas las acciones del resultado elegido (`input.rs`, `all_actions`; `Menu::File` y `Menu::Found` en `views/menu.rs`).
-- **Recorrer carpetas:** con una ruta escrita (`C:\`, `~\`, `%TEMP%\`), Tab o → entra y Retroceso sube (`input.rs`, `go_into`, `go_out`).
+F6, first stable version (the user decided: install it and start it with Windows, stop Smooth from starting, a public repository, an icon of its own, and **no** importing of settings from other programs):
+- **Installing from the interface.** The last page of the welcome and Settings > About offer it if this copy is not the installed one (`State::install`, `Act::{WillInstall,Install}`,
+  `install::{here,begin}`). The copy is written under another name and only then replaces the previous one.
+- **`runs.txt`** in the data folder: when it opened, why it ended and what it cost (`core/src/diary.rs`, `shell/src/diary.rs`; `App::quit` takes the reason). The guard (`guard.rs`)
+  adds the exit code, also when something killed it. This is what to look at during the week.
+- **Its own icon:** a sphere with a tide and a moon (`res/zerolestia.ico`, and `mark` in `views/welcome.rs`, in the accent colour). Chosen among others; a Z was turned down.
+- 29 inherited texts that were still in English are now in Spanish. In the other 13 languages (except Polish) some 24 are still in English.
+- **Installed on the user's PC** (2026-12-30, 23:22): it runs from `%LOCALAPPDATA%\Programs\Zerolestia` and starts with Windows (task "Zerolestia"); the task of Smooth is disabled, nothing was deleted.
+  With the release build: 36-41 MB and 0.05-0.10 % while the PC is in use, 0 % when it is not. To update it: `cargo build -p smooth-shell --release` and `target\install-real.ps1` from the user's terminal.
+- **Published** at https://github.com/6402770-sys/Zerolestia, branch `main`. Commits carry the `noreply` address of GitHub (set in this repository). No release to download yet.
+- Test: `target\install-test.ps1` installs, updates in place and uninstalls in a separate folder. **Not tested:** uninstalling the real copy (its questions, removing it from startup).
 
-F4d, pedida por el usuario con capturas:
-- Falta que el usuario confirme en el shell real los íconos de segundo plano: la copia de prueba no los recibe. Lo demás se probó en la copia.
-- **Paneles que se cerraban solos.** Al hacer clic o al cambiar lo que hay bajo el puntero, el panel creía que el puntero se había ido. Arreglado en
-  `app.rs` (`clicked`, `Tick::Unhover`) e `input.rs` (`just_used`, `rehover`). Pasaba también en la papelera y en los íconos de segundo plano.
-- **Letra al estilo de Spicy Lyrics** (es AGPL: ideas, no código). Avanza palabra por palabra, lo lejano se ve borroso, la palabra sostenida brilla, puntos
-  en los silencios y fondo con los colores de la tapa. Con la rueda se queda quieta 4 s y vuelve en el verso siguiente. Sigue **apagada** de entrada (`feeds.lyrics`).
-- **Inicio con el diseño del portapapeles.** Ocho categorías (Ctrl+Tab), lista por grupos con vista previa, cuadrícula para imágenes y videos.
-- **Colores propios** en Apariencia, debajo de Acento: tono, saturación y luminosidad, código escrito (`#1ac`) o tomado de la pantalla. Hasta 10; clic derecho quita uno.
-  Un color elegido se usa tal cual, también con "Colorear todo".
+F5, the five things the user chose:
+- **Snippets.** `;mail` in any program is replaced by its text (`{date}`, `{time}`, `{clipboard}`, `{enter}`); in Start, `!` lists them and Enter writes one
+  into the window that was in front. Edited in Settings > Snippets. `core/src/snippets.rs` (what was typed, with tests) and `platform/src/typing.rs` (what watches and writes).
+  A browser, the first time it is asked, answers for the whole window and says it is no password: only the answer of a field for typing counts; it is asked again
+  for up to a second and, without an answer, nothing is written (`hidden`, `secret`, `meant`). Separate test: `a_browser_says_what_its_fields_are` (`ZL_BROWSER` is the path of the browser).
+- **Arranging windows.** `>` in Start (half, third, centre, another screen, always on top) and Win+Alt with arrows, 1 to 5, C, Enter, Backspace, N and P. The shortcuts come
+  **switched off**: Settings > Shortcuts. `wins::arrange`, `keys::arranging`, `search::spots`.
+- **Units and bases** in the search: `10 km in miles`, `255 in hex`. `core/src/units.rs`.
+- **Ctrl+K** opens every action of the selected result (`all_actions` in `input.rs`; `Menu::File` and `Menu::Found` in `views/menu.rs`).
+- **Walking through folders:** with a path typed (`C:\`, `~\`, `%TEMP%\`), Tab or → goes in and Backspace goes up (`go_into` and `go_out` in `input.rs`).
 
-F4c, pedida por el usuario con un video y el repo https://github.com/AshbornXS/yasbelestia ("Los tres grupos"):
-- **Wallpaper Engine.** Los colores salen del fondo que se ve. La tira de Inicio (`>fondo `) muestra sus fondos, con favoritos (`search.liked`) y "Al azar"; `>otro fondo` pone uno cualquiera.
-- **Panel de arriba.** Pestaña Clima; letra sincronizada en Música (`feeds.lyrics`, **apagada**: se activa en Configuración > Clima y cuentas > Música, o con el botón de
-  la pestaña); Rendimiento con nombres, frecuencia, memoria de la placa, discos y red; General con "Próximamente", donde se agregan eventos ("cena 21:30").
-- **Borde derecho.** No dormir, Micrófono, Papelera (pregunta antes) y Actualizaciones de winget y Scoop (`feeds.programs`). Concentración por sesiones con descansos
-  (`home.focus_rounds`, `home.focus_break`). Pestaña Notas al lado de Pendientes (`home.jots`, `notes.json`).
-- Visto en vivo en la copia de prueba, incluido cambiar de fondo (escena, video y web). No se probó vaciar la papelera ni instalar una actualización, a propósito.
-  Falta: varios monitores, otra escala.
+F4d, asked for by the user with screenshots:
+- The user still has to confirm the background icons in the real shell: the test copy does not receive them. The rest was tested in the copy.
+- **Panels that closed by themselves.** On a click, or when what lay under the pointer changed, the panel believed that the pointer had left. Fixed in
+  `app.rs` (`clicked`, `Tick::Unhover`) and `input.rs` (`just_used`, `rehover`). It also happened in the recycle bin and the background icons.
+- **Lyrics in the style of Spicy Lyrics** (it is AGPL: ideas, no code). They advance word by word, what is far away is blurred, a held word glows, dots
+  in the silences, and a background with the colours of the cover. The wheel holds them for 4 s, and they return with the next verse. Still **switched off** by default (`feeds.lyrics`).
+- **Start with the design of the clipboard.** Eight categories (Ctrl+Tab), a grouped list with a preview, a grid for pictures and videos.
+- **Own colours** in Appearance, below Accent: hue, saturation and lightness, a typed code (`#1ac`) or one taken from the screen. Up to 10; a right click removes one.
+  A picked colour is used as it is, with "Colour everything" too.
 
-F4b, pedida por el usuario con un video ("Sí, con barra abajo"):
-- **Colores.** Todo el shell toma los tonos del fondo (`look.whole`, "Colorear todo").
-- **Panel de arriba con pestañas** General, Música y Rendimiento, que cambia de tamaño. En Música, 48 rayos siguen el sonido alrededor de la tapa y hay
-  lugar para una imagen o un GIF del usuario (`look.mascot`). Rendimiento muestra la placa de video con su temperatura, sin permisos.
-- **Inicio en lista** (`search.list`), angosto y al centro; crece y se achica. `>` da los comandos y `>fondo ` la tira de fondos, que prueba los colores
-  mientras se recorre; Esc vuelve a los de antes. `look.pictures` es la carpeta de fondos.
-- **Paneles chicos en el borde derecho** (`frame.small`): apagado (oscurece la pantalla), volumen y avisos.
-- Para volver al estilo de antes: apagar `look.whole`, `search.list` y `frame.small`. El panel con pestañas reemplazó al anterior y no tiene opción.
-- Visto en una copia de prueba, con capturas y películas. Falta: varios monitores, otra escala, brillo en el borde, un GIF bajado de internet (se probó
-  uno propio, transparente) y uso diario. El vidrio sigue como estaba; en el video los paneles son sólidos (`>cristal` lo cambia).
+F4c, asked for by the user with a video and the repository https://github.com/AshbornXS/yasbelestia ("all three groups"):
+- **Wallpaper Engine.** Colours come from the wallpaper that is on screen. The strip in Start (its command `wallpaper`) shows its wallpapers, with favourites (`search.liked`) and "Random"; another command sets any of them.
+- **Top panel.** Weather tab; synced lyrics in Music (`feeds.lyrics`, **switched off**: Settings > Weather and accounts > Music, or the button in
+  the tab); Performance with names, clock speed, memory of the graphics card, disks and network; Overview with "Coming up", where events are added ("dinner 21:30").
+- **Right edge.** Keep awake, Microphone, Recycle bin (asks first) and Updates from winget and Scoop (`feeds.programs`). Focus in rounds with breaks
+  (`home.focus_rounds`, `home.focus_break`). Notes tab next to To do (`home.jots`, `notes.json`).
+- Seen live in the test copy, changing the wallpaper included (scene, video and web). Emptying the bin and installing an update were left untested on purpose.
+  Missing: several monitors, another scale.
 
-F4: el Inicio y la búsqueda rápida encuentran cualquier archivo o carpeta, también ocultos; "AppData" da primero la del usuario. Primero lo
-del usuario, después lo de programas, después Windows; el nombre exacto va antes que todo. Opciones: "En todo el equipo" y, en cada carpeta
-encontrada, "No buscar aquí". Mediciones en PLAN. Falta: PC con varios discos y discos sin NTFS.
+F4b, asked for by the user with a video ("yes, with the bar at the bottom"):
+- **Colours.** The whole shell takes the tones of the wallpaper (`look.whole`, "Colour everything").
+- **Top panel with tabs** Overview, Music and Performance, which changes its size. In Music, 48 rays follow the sound around the cover, and there is
+  room for a picture or a GIF of the user's (`look.mascot`). Performance shows the graphics card with its temperature, without special rights.
+- **Start as a list** (`search.list`), narrow and in the middle; it grows and shrinks. `>` gives the commands and, among them, the strip of wallpapers, which tries the colours
+  on the way; Esc goes back to the previous ones. `look.pictures` is the folder with wallpapers.
+- **Small panels at the right edge** (`frame.small`): power (darkens the screen), volume and notices.
+- To go back to the earlier style: switch off `look.whole`, `search.list` and `frame.small`. The panel with tabs replaced the earlier one and has no option.
+- Seen in a test copy, with screenshots and films. Missing: several monitors, another scale, brightness at the edge, a GIF from the internet (one made here,
+  transparent, was tried) and daily use. The glass is as it was; in the video the panels are solid (a command in `>` changes it).
 
-F3: arriba, el panel general (hora, clima, calendario, música, rendimiento); a la derecha, notificaciones y ajustes rápidos; Inicio y los demás
-salen de la barra unida. Se abren apuntando al borde, con clic, tirando o con Win+W y Win+N, y se cierran empujándolos. Todo se puede apagar
-en Configuración > Barra y > Atajos. Probado en películas de una copia de prueba: las tres formas, barra arriba, sin marco, barra oculta, tema
-claro, vidrio sólido, paneles flotantes. En modo real, con teclas y puntero simulados: Win+W, Win+N, Esc y apuntar al borde de arriba. El shell
-real del usuario llegó a correr con F4d (`target\swap.ps1`, desde su terminal, lo cierra, pone `target\lab\fast` y lo abre). Falta: varios monitores, otra escala y
-animaciones de Windows apagadas.
+F4: Start and the quick search find any file or folder, hidden ones too; "AppData" gives the user's own first. First what is
+the user's, then what belongs to programs, then Windows; an exact name goes before everything. Options: "On the whole computer" and, on each folder
+found, "Do not search here". Measurements in PLAN. Missing: a PC with several drives, and drives without NTFS.
 
-El modo real (sin `--try`) ya se probó en la PC del usuario: oculta la barra de Windows y reserva los cuatro lados. Con el puntero abajo
-la barra de Windows no sale, y la tecla Windows y Alt+Tab abren los nuestros (visto en capturas, con teclas simuladas).
-Falta: varios monitores, otra escala, ocultar "cuando estorbe" y el modo permanente. Este último se activó y se desactivó el 2026-12-30 a las
-17:54 (no lo hizo Claude): el registro quedó bien, y quedan inactivos `C:\Program Files\Zerolestia` y la tarea "Zerolestia rollback".
+F3: at the top, the dashboard (clock, weather, calendar, music, performance); on the right, notifications and quick settings; Start and the others
+come out of the united bar. They open by pointing at the edge, with a click, by pulling, or with Win+W and Win+N, and close when pushed back. All of it can be switched off
+in Settings > Bar and > Shortcuts. Tried in films of a test copy: the three shapes, bar at the top, no frame, hidden bar, light
+theme, solid glass, floating panels. In real mode, with simulated keys and pointer: Win+W, Win+N, Esc and pointing at the top edge.
+Missing: several monitors, another scale and the animations of Windows switched off.
 
-- Qué es y decisiones del usuario: `docs/SPEC.md`. Fases, mediciones y decisiones técnicas: `docs/PLAN.md`.
-- Motor: `docs/DESIGN.md` (de Smooth, sigue valiendo).
+Real mode (without `--try`) was tried on the user's PC: it hides the Windows taskbar and reserves all four sides. With the pointer at the bottom
+the Windows taskbar does not come out, and the Windows key and Alt+Tab open ours.
+Missing: several monitors, another scale, hiding "When in the way", and Permanent mode. The latter was switched on and off once on 2026-12-30:
+the registry was left as it should be, and `C:\Program Files\Zerolestia` and the task "Zerolestia rollback" remain, unused.
 
-## Lo que cambió respecto de Smooth
-- `tools/rebrand.sh`: renombra todo lo que Windows ve (exe, datos, mutex, clases, registro). Los crates siguen siendo `smooth-*`.
-- `crates/compose/src/fluid.rs`: el contorno del marco (`Border`, `Skin`, `Side`). Ahí mismo, `Fluid` y `crates/compose/examples/frame.rs` son el prototipo de F1: el shell ya no los usa.
-- `crates/compose/src/frame.rs`: el marco en reposo, sólido o de vidrio, con el lado de la barra que se hunde. `glass.rs`: `bare` (isla sin vidrio propio).
-- `crates/compose/src/seam.rs`: la unión de un panel con el marco (`Seam`, `Joint`). `glass.rs`: `join`, `flow_in`, `flow_out`. `thumbs.rs`: `within` (corte) y `slide`.
-- `crates/shell/src/layout.rs`: medidas de cada forma (`united`, `rim`, `margin`, `border`, `depths`). `overlay.rs`: `Stand`, `border`, `frame_anew`.
-- `crates/shell/src/overlay.rs`: `dock` (de qué lado sale cada panel), `brims` y `brim` (partes del marco que abren), `pull`. `Panel.aside`: página del panel derecho. `input.rs`: `on_brim`, `Grab::Brim`, `Grab::Push`. `app.rs`: `open_at`, `open_brim`.
-- `crates/shell/src/views/dash.rs`: el panel general. `views/quick.rs`: `aside`. `platform/src/keys.rs`: `Key::Dash` (Win+W). `[frame]`: `hover`, `drag`, `key`.
-- `crates/core/src/config.rs`: `bar.shape` (`united`, `pills`, `islands`) y `[frame]` (`on`, `width`, `radius`). `platform/taskbar.rs`: `Strip` reserva los cuatro lados.
-- `crates/core/src/config.rs`: `Zone`, `bar.left`, `bar.right`, `put`, `shift`, `zone`. `bar.order` sigue siendo el orden de todas. `core/src/layout.rs`: `zones` (tres filas) y `zone_at` (a cuál va lo que se arrastra).
-- `crates/compose/src/painter.rs`: `shape`, `within`. `crates/files/build.rs` y `crates/tasks/build.rs`: manifiesto para que sus tests arranquen.
-- `crates/platform/src/names.rs`: la lista de nombres de todos los discos (`files.idx`), lo que cambió (`files.new`), el diario de NTFS sin permisos y la búsqueda. `files.rs` quedó con rutas escritas y el índice de Windows (solo si nuestra lista no está o se eligió el modo de antes). `[search]`: `everywhere`, `skip`. `app.rs`: `Tick::Names`, `names`.
+- What it is, and the user's decisions: `docs/SPEC.md`. Phases, measurements and technical decisions: `docs/PLAN.md`.
+- Engine: `docs/DESIGN.md` (from Smooth, still true).
+
+## What changed from Smooth
+- `tools/rebrand.sh`: renames everything Windows sees (exe, data, mutex, classes, registry). The crates are still called `smooth-*`.
+- `crates/compose/src/fluid.rs`: the outline of the frame (`Border`, `Skin`, `Side`). In the same file, `Fluid`, together with `crates/compose/examples/frame.rs`, is the prototype of F1: the shell no longer uses them.
+- `crates/compose/src/frame.rs`: the frame at rest, solid or glass, with the side of the bar that sinks. `glass.rs`: `bare` (an island without glass of its own).
+- `crates/compose/src/seam.rs`: the joint of a panel with the frame (`Seam`, `Joint`). `glass.rs`: `join`, `flow_in`, `flow_out`. `thumbs.rs`: `within` (cut) and `slide`.
+- `crates/shell/src/layout.rs`: measures of each shape (`united`, `rim`, `margin`, `border`, `depths`). `overlay.rs`: `Stand`, `border`, `frame_anew`.
+- `crates/shell/src/overlay.rs`: `dock` (which side each panel comes out of), `brims` and `brim` (parts of the frame that open), `pull`. `Panel.aside`: page of the right panel. `input.rs`: `on_brim`, `Grab::Brim`, `Grab::Push`. `app.rs`: `open_at`, `open_brim`.
+- `crates/shell/src/views/dash.rs`: the dashboard. `views/quick.rs`: `aside`. `platform/src/keys.rs`: `Key::Dash` (Win+W). `[frame]`: `hover`, `drag`, `key`.
+- `crates/core/src/config.rs`: `bar.shape` (`united`, `pills`, `islands`) and `[frame]` (`on`, `width`, `radius`). `platform/taskbar.rs`: `Strip` reserves all four sides.
+- `crates/core/src/config.rs`: `Zone`, `bar.left`, `bar.right`, `put`, `shift`, `zone`. `bar.order` is still the order of them all. `core/src/layout.rs`: `zones` (three rows) and `zone_at` (which one takes what is dragged).
+- `crates/compose/src/painter.rs`: `shape`, `within`. `crates/files/build.rs` and `crates/tasks/build.rs`: a manifest so that their tests start.
+- `crates/platform/src/names.rs`: the list of names of all drives (`files.idx`), what changed (`files.new`), the NTFS journal without special rights, and the search. `files.rs` keeps typed paths and the index of Windows (only if our list is missing or the earlier mode was chosen). `[search]`: `everywhere`, `skip`. `app.rs`: `Tick::Names`, `names`.
 - F4b: `shapes/src/color.rs` (`Palette::whole`), `platform/src/{audio,gpu,image}.rs` (`fine`, `Watch`, `moving`), `compose/src/parts.rs` (`Halo`, `Flip`), `shell/src/views/{dash,start,edge}.rs`,
-  `shell/src/search.rs` (`commands`, `walls`), `overlay.rs` (ranuras `note` y `gauge`, `scrim`). La numeración de `uia.rs` cambió: la barra empieza en 5.
-- F4c: `core/src/{engine,lyrics,updates}.rs` (leen texto, con tests), `platform/src/{engine,hard,updates}.rs` (Wallpaper Engine; frecuencia, placa y discos; winget y Scoop),
-  `power::stay_awake`, `files::empty_bin`. En el shell: `views/{dash,quick,home,menu}.rs`, `state.rs` (`Timer`, `Programs`, `coming`, `singing`), `surface.rs` (`Body::follow`, la letra la desliza el compositor).
-- F4d: `core/src/lyrics.rs` (palabras con su momento), `core/src/class.rs` (categorías), `core/src/config.rs` (`Look::colours`, `take`), `compose/src/verses.rs` y `shell/src/sheet.rs`
-  (la letra: dibujo y renglones), `platform/src/{names,files}.rs` (`find` por categoría, `facts`), `shell/src/views/{start,find,settings}.rs` y `state.rs` (`paint`, `worn`, `written`).
-- F5: `core/src/{snippets,units}.rs`, `platform/src/typing.rs`; `Config::snippets` y `General::arrange_keys`; página `Page::Snippets`.
-- Quitado: `install::renamed*` y `WAS` (se llevaban los datos del Smooth viejo). `updates` viene en `false`. Versión 0.1.0.
+  `shell/src/search.rs` (`commands`, `walls`), `overlay.rs` (slots `note` and `gauge`, `scrim`). The numbering in `uia.rs` changed: the bar begins at 5.
+- F4c: `core/src/{engine,lyrics,updates}.rs` (read text, with tests), `platform/src/{engine,hard,updates}.rs` (Wallpaper Engine; clock speed, graphics card and disks; winget and Scoop),
+  `power::stay_awake`, `files::empty_bin`. In the shell: `views/{dash,quick,home,menu}.rs`, `state.rs` (`Timer`, `Programs`, `coming`, `singing`), `surface.rs` (`Body::follow`, the compositor slides the lyrics).
+- F4d: `core/src/lyrics.rs` (words with their moment), `core/src/class.rs` (categories), `core/src/config.rs` (`Look::colours`, `take`), `compose/src/verses.rs` and `shell/src/sheet.rs`
+  (lyrics: drawing and lines), `platform/src/{names,files}.rs` (`find` by category, `facts`), `shell/src/views/{start,find,settings}.rs` and `state.rs` (`paint`, `worn`, `written`).
+- F5: `core/src/{snippets,units}.rs`, `platform/src/typing.rs`; `Config::snippets` and `General::arrange_keys`; page `Page::Snippets`.
+- Removed: `install::renamed*` and `WAS` (they took over the data of the old Smooth). `updates` is `false` by default. Version 0.1.0.
 
-## Comandos
-- `cargo build -p smooth-shell --profile fast` y `target\fast\zerolestia.exe --try` (no oculta la barra ni toma teclas).
-- Modo real: el mismo exe sin `--try`, lanzado por el usuario o desde su terminal (lo que esta app escribe en HKCU puede quedar en una copia privada). `--quit` lo cierra y devuelve todo; `--restore` recupera la barra si algo quedó mal.
-- `cargo run --release -p smooth-compose --example frame` (tocar el centro del borde de arriba; `--auto`, `--hold`, `--rest`, `--seconds N`).
-- `tools\frame-cost.ps1`: mide el prototipo, incluido `dwm.exe`.
-- `tools\shell-cost.ps1`: mide el shell y `dwm.exe` con y sin marco. `zerolestia.exe --quit` lo cierra.
-- Si el shell real está abierto, `target\fast` está bloqueado: compilar las pruebas con `CARGO_TARGET_DIR=target/lab`.
-- `zerolestia.exe --render dash salida.png es`: dibuja una vista con datos inventados y avisa qué texto no entra.
-- Tests: `cargo test --workspace`. Con F5: shell 102, core 145 y 5, platform 111 (más 10 que se piden aparte, tres de F5: `a_real_window…`, `asking_about…` y `a_browser_says…`); con F4d, sin cambios desde entonces: compose 18, shapes 6, motion 7, files 719, picker 6, common 395, bien. En tasks, 225 bien y falla uno por los contadores de disco apagados en esta PC (PLAN, Problemas conocidos).
+## Commands
+- `cargo build -p smooth-shell --profile fast` and `target\fast\zerolestia.exe --try` (does not hide the taskbar or take keys).
+- Real mode: the same exe without `--try`, started by the user or from their terminal (what the Claude app writes to HKCU may stay in a private copy). `--quit` ends it and gives everything back; `--restore` recovers the taskbar if something went wrong.
+- `cargo run --release -p smooth-compose --example frame` (touch the middle of the top edge; `--auto`, `--hold`, `--rest`, `--seconds N`).
+- `tools\frame-cost.ps1`: measures the prototype, `dwm.exe` included.
+- `tools\shell-cost.ps1`: measures the shell and `dwm.exe` with and without the frame.
+- If a shell runs from `target\fast`, that folder is locked: build with `CARGO_TARGET_DIR=target/lab`.
+- `zerolestia.exe --render dash out.png en`: draws a view with made-up data and says which text does not fit.
+- Tests: `cargo test --workspace`. With F6: shell 102, core 148 and 5, platform 111 (and 10 that are asked for separately, three of them from F5: `a_real_window…`, `asking_about…` and `a_browser_says…`), compose 18, shapes 6, motion 7, files 719, picker 6, common 390 and more in separate files, all fine. In tasks, 225 pass and one fails because of the disk counters that are switched off on this PC (PLAN, Known problems).
+- Scripts that are not in git: `target\f5.ps1` (folders, Ctrl+K, `!`, `>`, units), `target\snip.ps1` (adding and removing a snippet), `target\check-real.ps1 -Seconds n` and `target\threads.ps1 -Id pid -Rounds n` (what the real shell uses, by thread, and whether somebody is at the PC).
 
-- Pruebas de F5 en la copia: `target\f5.ps1` (carpetas, Ctrl+K, `!`, `>`, unidades) y `target\snip.ps1` (agregar y quitar un snippet).
+## Careful
+- The user also has Smooth Desktop. Do not touch `%LOCALAPPDATA%\Smooth Desktop`. To test with separate data: `ZEROLESTIA_HOME`.
+- Do not run Zerolestia without `--try` while Smooth is open: both replace the same taskbar.
+- A `--try` copy controls the real sound, brightness and notifications: do not click those buttons in tests.
+- Always measure `dwm.exe` too: the process itself may say 0 % while the cost is there.
+- A test copy (`ZEROLESTIA_TEST=1`) never asks for lyrics online: it reads `lyrics.json` from its folder.
+- There is no Python on the machine.
 
-## Cuidado
-- El usuario usa Smooth Desktop instalado. No cerrarlo ni tocar `%LOCALAPPDATA%\Smooth Desktop`. Para probar datos aparte: `ZEROLESTIA_HOME`.
-- No correr Zerolestia sin `--try` mientras Smooth esté abierto: los dos reemplazan la misma barra.
-- Una copia `--try` maneja el sonido, el brillo y las notificaciones de verdad: en las pruebas, no hacer clic en esos botones.
-- Medir siempre también `dwm.exe`: el proceso propio puede dar 0 % y el costo estar ahí.
-- Una copia de prueba (`ZEROLESTIA_TEST=1`) nunca pregunta letras por internet: lee `lyrics.json` de su carpeta.
-- No hay Python en la máquina. `~/Downloads/Compressed` tiene el código de Caelestia 2.7.0, Smooth 1.0.5 y WinRust 0.9.1.
-
-## Próximo paso
-1. Semana de uso diario (hasta el 2027-01-06): mirar `runs.txt` de la carpeta de datos. Un cierre que no diga por qué, o una memoria que no vuelva a menos de 60 MB, es lo que hay que buscar
-   (con F4c llegó a 83 MB; PLAN, Problemas conocidos).
-2. Si anda bien: publicar la 0.1.0 para descargar (`CONTRIBUTING.md`, Making a release) y prender la actualización automática.
-3. F7, barra vertical, solo cuando el usuario la pida.
+## Next step
+1. A week of daily use (until 2027-01-06): look at `runs.txt` in the data folder. What to look for is an ending without a reason, or memory that does not come back below 60 MB
+   (with F4c it reached 83 MB; PLAN, Known problems).
+2. If it goes well: publish 0.1.0 for download (`CONTRIBUTING.md`, Making a release) and switch auto-update on.
+3. F7, vertical bar, only when the user asks for it.

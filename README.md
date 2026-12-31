@@ -1,52 +1,52 @@
-<img src="docs/images/icono.png" width="96" alt="">
+<img src="docs/images/icon.png" width="96" alt="">
 
 # Zerolestia
 
-Un shell de escritorio para Windows 11, escrito en Rust: un marco alrededor de la pantalla del que salen la barra, el
-Inicio y los paneles como si fueran líquidos. Reemplaza a [ZeroBar](https://github.com/6402770-sys/ZeroBar) y
-[ZeroStart](https://github.com/6402770-sys/ZeroStart) en un solo programa, con menos memoria y menos procesador.
+A desktop shell for Windows 11, written in Rust: a frame around the screen, out of which the bar, Start and the panels flow
+like a liquid. It replaces [ZeroBar](https://github.com/6402770-sys/ZeroBar) and
+[ZeroStart](https://github.com/6402770-sys/ZeroStart) with a single program that needs less memory and less processor time.
 
-[English below](#english)
+![The top panel: weather, calendar, upcoming events and music](docs/images/panel.webp)
 
-![El panel de arriba: clima, calendario, próximos eventos y música](docs/images/panel.webp)
+![Start, while searching](docs/images/start.webp)
 
-![El Inicio, buscando](docs/images/inicio.webp)
+![The colour settings](docs/images/settings.webp)
 
-![La configuración de los colores](docs/images/ajustes.webp)
+**It is being tested.** It works and is in daily use on one PC, but there is no download yet: for now it has to be
+[built](#building).
 
-**Está en prueba.** Funciona y se usa todos los días en una PC, pero todavía no hay una versión para descargar: por ahora
-hay que [compilarlo](#compilar).
+## What it does
 
-## Qué hace
+- **A frame around the whole screen.** The bar is its lower side. The bar can also be made of pills or islands, or go without
+  a frame.
+- **Panels at the edges.** At the top, clock, weather, calendar, music and performance; on the right, notifications, quick
+  settings, notes and a timer. They open by pointing at the edge, by pulling it, or from the keyboard.
+- **A Start that finds any file or folder** on the PC, hidden ones too, sorted by category.
+- **Snippets, clipboard history, arranging windows from the keyboard, calculations and units**, all in the same search.
+- **Colours taken from the wallpaper**, or picked by you.
+- **Its own file explorer and task manager**, both optional.
+- 16 languages. In several of them some texts are still in English.
 
-- **Un marco en toda la pantalla.** La barra es su lado de abajo. También puede ser de píldoras, de islas, o ir sin marco.
-- **Paneles en los bordes.** Arriba, hora, clima, calendario, música y rendimiento; a la derecha, notificaciones, ajustes
-  rápidos, notas y un temporizador. Se abren apuntando al borde, tirando de él o con el teclado.
-- **Un Inicio que encuentra cualquier archivo o carpeta** de la PC, también los ocultos, separados por categoría.
-- **Snippets, historial del portapapeles, ventanas ordenadas con el teclado, cálculos y unidades** en la misma búsqueda.
-- **Los colores salen del fondo de pantalla**, o los elegís vos.
-- **Un explorador y un administrador de tareas** propios, opcionales.
-- En 16 idiomas (algunos textos todavía están en inglés en varios de ellos).
+At rest it uses between 30 and 55 MB of memory and about 0.02 % of the processor ([measurements](docs/PLAN.md)).
 
-En reposo usa entre 30 y 55 MB de memoria y alrededor del 0,02 % del procesador ([mediciones](docs/PLAN.md)).
+No account and no tracking: what it stores stays in `%LOCALAPPDATA%\Zerolestia`. Whatever goes online (weather, song lyrics,
+updates) can be switched off.
 
-Sin cuenta y sin rastreo: lo que guarda queda en `%LOCALAPPDATA%\Zerolestia`. Lo que sale a internet (clima, letras de
-canciones, actualizaciones) se puede apagar.
+## Installing
 
-## Instalar
+`zerolestia.exe` is a single file that installs itself, without administrator rights: open it, and leave **Install on this
+computer** switched on in the last page of the welcome. `zerolestia.exe --install` does the same.
 
-`zerolestia.exe` es un solo archivo y se instala a sí mismo, sin permisos de administrador: abrilo, y en la última pantalla
-de la bienvenida dejá activado **Instalar en este equipo**. También con `zerolestia.exe --install`.
+It goes to `%LOCALAPPDATA%\Programs\Zerolestia`, with a shortcut in Start. Remove it from **Installed apps**.
 
-Queda en `%LOCALAPPDATA%\Programs\Zerolestia`, con su acceso directo en Inicio. Se quita desde **Aplicaciones instaladas**.
+To try it without installing anything or hiding the Windows taskbar: `zerolestia.exe --try`.
 
-Para probarlo sin instalar nada ni ocultar la barra de Windows: `zerolestia.exe --try`.
+**If something goes wrong**, `zerolestia.exe --restore` brings the Windows taskbar back. It also comes back by itself when the
+program ends.
 
-**Si algo sale mal**, `zerolestia.exe --restore` devuelve la barra de Windows. También vuelve sola si el programa se cierra.
+## Building
 
-## Compilar
-
-Hacen falta [Rust](https://rustup.rs) y las herramientas de C++ de Visual Studio.
+[Rust](https://rustup.rs) and the Visual Studio C++ build tools are all that is needed.
 
 ```powershell
 cargo build -p smooth-shell --release
@@ -56,32 +56,22 @@ cargo build -p smooth-shell --release
 target\release\zerolestia.exe --try
 ```
 
-Más en [CONTRIBUTING.md](CONTRIBUTING.md). Qué es y qué falta: [docs/SPEC.md](docs/SPEC.md) y [docs/PLAN.md](docs/PLAN.md).
+More in [CONTRIBUTING.md](CONTRIBUTING.md). What it is and what is missing: [docs/SPEC.md](docs/SPEC.md) and
+[docs/PLAN.md](docs/PLAN.md).
 
-## English
+## Licence and credits
 
-A desktop shell for Windows 11, written in Rust: a frame around the screen, out of which the bar, Start and the panels flow
-like a liquid. It finds any file on the PC, takes its colours from the wallpaper, and idles at 30 to 55 MB of memory and
-about 0.02 % of the processor. The interface speaks 16 languages; the documents are in Spanish.
+Free software under the [GNU GPL, version 3](LICENSE).
 
-It is being tested and there is no download yet. To build it: `cargo build -p smooth-shell --release`, then
-`target\release\zerolestia.exe --try` opens it beside the Windows taskbar and changes nothing. `--install` installs it for
-the current user, and `--restore` brings the Windows taskbar back if anything goes wrong.
+Zerolestia is a version, modified since December 2026, of [Smooth Desktop](https://github.com/laroping/smooth-desktop), which
+in turn comes from [Smooth](https://github.com/fursonek/smooth), by fursonek and contributors (GPL-3.0). The file explorer, the
+task manager and what they share come from [WinRust](https://github.com/HuhDept/WinRust), © 2026 Lemxy, MIT or Apache-2.0
+([licenses/winrust](licenses/winrust)), also modified. The frame and the flowing panels are inspired by
+[Caelestia-shell](https://github.com/caelestia-dots/shell) (GPL-3.0) and were written anew for Windows. Some ideas come from
+[yasbelestia](https://github.com/AshbornXS/yasbelestia) and [Spicy Lyrics](https://github.com/spikerko/spicy-lyrics), without
+using their code.
 
-## Licencia y créditos
+The crates `motion`, `shapes` and `compose` may be used under MIT or Apache-2.0. Weather data from
+[Open-Meteo](https://open-meteo.com), CC BY 4.0. Lyrics from [LRCLIB](https://lrclib.net), if switched on.
 
-Software libre bajo la [GNU GPL, versión 3](LICENSE).
-
-Zerolestia es una versión modificada, desde diciembre de 2026, de
-[Smooth Desktop](https://github.com/laroping/smooth-desktop), que a su vez parte de
-[Smooth](https://github.com/fursonek/smooth), de fursonek y colaboradores (GPL-3.0). El explorador, el administrador de
-tareas y lo que comparten vienen de [WinRust](https://github.com/HuhDept/WinRust), © 2026 Lemxy, MIT o Apache-2.0
-([licenses/winrust](licenses/winrust)), también modificados. El marco y los paneles que fluyen se inspiran en
-[Caelestia-shell](https://github.com/caelestia-dots/shell) (GPL-3.0); están escritos de nuevo para Windows. Algunas ideas
-vienen de [yasbelestia](https://github.com/AshbornXS/yasbelestia) y de
-[Spicy Lyrics](https://github.com/spikerko/spicy-lyrics), sin usar su código.
-
-Los crates `motion`, `shapes` y `compose` se pueden usar bajo MIT o Apache-2.0. Datos del clima de
-[Open-Meteo](https://open-meteo.com), CC BY 4.0. Letras de [LRCLIB](https://lrclib.net), si se activan.
-
-Proyecto independiente, sin relación con Smooth, Smooth Desktop, WinRust, Caelestia ni Microsoft.
+An independent project, not connected with Smooth, Smooth Desktop, WinRust, Caelestia or Microsoft.
