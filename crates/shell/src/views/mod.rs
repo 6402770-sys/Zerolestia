@@ -78,7 +78,8 @@ pub fn title(st: &State, w: &What) -> String {
     }
 }
 
-pub fn topics(w: &What) -> u32 {
+/// What a view shows. It is painted again when some of that has changed.
+pub fn topics(st: &State, w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
@@ -102,7 +103,13 @@ pub fn topics(w: &What) -> u32 {
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
-        What::Dash => CLOCK | MEDIA | WEATHER | AGENDA | STATS | ICONS | EDIT | VIEW,
+        // Each tab by itself: the song is a second further every second, and so is the load of the processor.
+        What::Dash => ICONS | EDIT | VIEW | match st.board {
+            Board::Day => CLOCK | MEDIA | WEATHER | AGENDA | STATS,
+            Board::Music => MEDIA | SOUND,
+            Board::Load => CLOCK | STATS,
+            Board::Sky => CLOCK | WEATHER,
+        },
         What::Aside => NOTES | SOUND | NET | POWER | TRAY | ICONS | VIEW | TIMER,
         What::Power => 0,
         What::Note => PILL | NOTES | ICONS,
@@ -287,6 +294,23 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// What it costs to look at a song: once a second is enough.
+    #[test]
+    fn a_tab_is_painted_for_what_it_shows() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let mut shows = |b: Board, t: u32| {
+            st.board = b;
+            topics(&st, &What::Dash) & t != 0
+        };
+        assert!(shows(Board::Music, topic::MEDIA) && !shows(Board::Music, topic::STATS | topic::CLOCK));
+        assert!(shows(Board::Load, topic::STATS) && !shows(Board::Load, topic::MEDIA));
+        assert!(shows(Board::Sky, topic::WEATHER) && !shows(Board::Sky, topic::MEDIA | topic::STATS));
+        assert!([topic::MEDIA, topic::STATS, topic::WEATHER, topic::AGENDA].into_iter().all(|t| shows(Board::Day, t)));
+        for b in [Board::Day, Board::Music, Board::Load, Board::Sky] {
+            assert!(shows(b, topic::VIEW));
+        }
+    }
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };

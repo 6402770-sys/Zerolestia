@@ -475,6 +475,8 @@ impl App {
     }
 
     pub fn main_loop(&mut self) {
+        // So that the first line of a song is in time already.
+        let _ = smooth_compose::pace::measure(&self.gfx.compositor);
         while !self.quit {
             let next = self.settle();
             // The compositor sends what was changed from inside `GetMessageW`. Waiting in any
@@ -623,7 +625,7 @@ impl App {
             self.st.words.insert(song, None);
         } else if let Some((lines, at)) = self.st.singing().filter(|_| t.playing) {
             if let Some(next) = lines.get(at.map_or(0, |i| i + 1)) {
-                let ms = ((next.start - LEAD - t.now()) * 1000.0).max(0.0) as u64 + 5;
+                let ms = ((next.start - LEAD - t.now()) / t.rate * 1000.0).max(0.0) as u64 + 5;
                 self.after(Tick::Line, ms);
             }
         }
@@ -636,8 +638,8 @@ impl App {
             _ => None,
         };
         let measured = |i: &Island| matches!(i, Island::Memory | Island::Cpu | Island::Disk | Island::Network);
-        let dash = self.panel() == Some(&What::Dash);
-        let stats = dash && matches!(self.st.board, Board::Day | Board::Load) || widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
+        let dash = self.panel() == Some(&What::Dash) && matches!(self.st.board, Board::Day | Board::Load);
+        let stats = dash || widget.is_some_and(|i| measured(&i)) || bar && self.st.cfg.bar.order.iter().any(measured);
         if stats && !self.waiting(Tick::Stats) {
             // Real numbers as soon as possible: the processor's load needs two looks.
             self.after(
@@ -656,7 +658,7 @@ impl App {
             self.cancel(Tick::Stats);
         }
         // The second hand: a running timer, or a song that is being looked at.
-        let home = self.shown.panel.as_ref().is_some_and(|p| matches!(p.what, What::Home | What::Dash));
+        let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home || p.what == What::Dash && matches!(self.st.board, Board::Day | Board::Music));
         let playing = self.st.track.as_ref().is_some_and(|t| t.playing);
         let running = self.st.timer.as_ref().filter(|t| t.paused.is_none()).map(|t| t.left());
         if let Some(left) = running {

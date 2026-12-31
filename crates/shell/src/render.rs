@@ -434,6 +434,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 let (w, h) = ((r.w * scale).ceil() as u32, (r.h * scale).ceil() as u32);
                 let bgra = gfx.offscreen(w, h, scale, |p| {
                     p.inner(rect(0.0, 0.0, r.w, r.h), |p| {
+                        under(p, &st, ctx, &what);
                         let mut ui = Ui::new(p, &st, ctx);
                         views::draw(&mut ui, &what);
                         out = ui.out;
@@ -487,10 +488,23 @@ fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
     p.stroke(r, radius, 1.0, st.pal.rim);
 }
 
+/// What lies under a page. It is only known once the page was painted, so that is done out of sight before.
+fn under(p: &mut Painter, st: &State, ctx: Ctx, w: &What) {
+    p.clip(Rect::default());
+    let mut ui = Ui::new(p, st, ctx);
+    views::draw(&mut ui, w);
+    let back = ui.out.back;
+    p.unclip();
+    if let Some(b) = back {
+        b.paint(p, b.r);
+    }
+}
+
 /// One view the way the compositor would show it.
 pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     let mut out = Out::default();
     p.inner(r, |p| {
+        under(p, st, ctx, w);
         let mut ui = Ui::new(p, st, ctx);
         views::draw(&mut ui, w);
         out = ui.out;
@@ -679,6 +693,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let tint = smooth_core::color::accent(&cover.rgba());
     st.cover = Some((cover.clone(), Bitmap::new(96, 96, cover.bgra.clone()), tint));
     st.track = Some(os::media::Track {
+        rate: 1.0,
         app: "MSEdge".into(),
         title: "Northern Lights".into(),
         artist: "The Quiet Hours".into(),

@@ -417,7 +417,7 @@ pub fn lyrics(link: &Link, song: String, title: &str, artist: &str, duration: f6
     thread("lyrics", move || {
         let found = if test {
             let own = std::fs::read_to_string(data_dir().join("lyrics.json")).unwrap_or_default();
-            Some(smooth_core::lyrics::choose(&own, &title, duration).map(|l| l.1))
+            Some(smooth_core::lyrics::choose(&[&own], &title, duration).map(|l| l.1))
         } else {
             words_of(&title, &artist, duration).ok()
         };
@@ -432,17 +432,12 @@ fn words_of(title: &str, artist: &str, duration: f64) -> windows::core::Result<O
         Err(e) if os::web::missing(&e) => Ok(None),
         Err(e) => Err(e),
     };
-    let this = if duration > 0.0 { get(lyrics::exact(title, artist, duration))?.and_then(|j| lyrics::one(&j)) } else { None };
-    if this.as_ref().is_some_and(|l| l.0) {
-        return Ok(this.map(|l| l.1));
+    // Many versions, so that one can be told from another. One more if none of them is as long and knows its words.
+    let mut found: Vec<String> = get(lyrics::address(title, artist))?.into_iter().collect();
+    if duration > 0.0 && !found.iter().any(|j| lyrics::fits(j, title, duration)) {
+        found.extend(get(lyrics::exact(title, artist, duration))?);
     }
-    // Someone else may have told the moment of every word.
-    let other = get(lyrics::address(title, artist))?.and_then(|j| lyrics::choose(&j, title, duration));
-    Ok(match (this, other) {
-        (Some(t), Some(o)) => Some(if o.0 { o } else { t }),
-        (t, o) => t.or(o),
-    }
-    .map(|l| l.1))
+    Ok(lyrics::choose(&found.iter().map(String::as_str).collect::<Vec<_>>(), title, duration).map(|l| l.1))
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.

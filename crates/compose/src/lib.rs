@@ -6,6 +6,7 @@ pub mod frame;
 pub mod gfx;
 pub mod glass;
 pub mod painter;
+pub mod pace;
 pub mod parts;
 pub mod play;
 pub mod seam;

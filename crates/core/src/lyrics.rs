@@ -73,18 +73,44 @@ pub fn exact(title: &str, artist: &str, duration: f64) -> String {
 /// Whether each word has a moment of its own, and the words.
 fn sung(v: &Value) -> Option<(bool, Lines)> {
     let some = |k: &str| v[k].as_str().filter(|t| !t.is_empty());
-    let words = some("lyricsfile").map(timed).filter(|l| !l.is_empty());
-    words.map(|l| (true, l)).or_else(|| some("syncedLyrics").map(|t| (t.contains('<'), read(t))).filter(|l| !l.1.is_empty()))
-}
-pub fn one(json: &str) -> Option<(bool, Lines)> {
-    sung(&serde_json::from_str(json).ok()?)
+    some("lyricsfile").and_then(timed).map(|l| (true, l)).or_else(|| some("syncedLyrics").map(|t| (t.contains('<'), read(t))).filter(|l| !l.1.is_empty()))
 }
 
-/// Of all that was found the one that is as long as what is playing: another recording is sung at other moments.
-pub fn choose(json: &str, title: &str, duration: f64) -> Option<(bool, Lines)> {
-    let v: Value = serde_json::from_str(json).ok()?;
-    let mut found: Vec<(f64, bool, Lines)> = v
-        .as_array()?
+/// How much later `a` is sung than `b`, by the lines they have in common, and how far those are from agreeing on it. None if they are
+/// too few to tell.
+fn later(a: &Lines, b: &Lines) -> Option<(f64, f64)> {
+    // A line that comes back is told apart by how often it was there before.
+    let named = |l: &Lines| {
+        let mut seen = std::collections::HashMap::<String, usize>::new();
+        let mut one = |l: &Line| {
+            let t = bare(&l.text());
+            let n = seen.entry(t.clone()).or_default();
+            *n += 1;
+            ((t, *n), l.start)
+        };
+        l.iter().filter(|l| !l.words.is_empty()).map(&mut one).collect::<std::collections::HashMap<_, _>>()
+    };
+    let (a, b) = (named(a), named(b));
+    let off: Vec<f64> = a.iter().filter_map(|(k, t)| Some(t - b.get(k)?)).collect();
+    if off.len() < 4 {
+        return None;
+    }
+    let by = middle(off.clone())?;
+    Some((by, middle(off.iter().map(|o| (o - by).abs()).collect())?))
+}
+fn middle(mut v: Vec<f64>) -> Option<f64> {
+    v.sort_by(f64::total_cmp);
+    v.get(v.len() / 2).copied()
+}
+/// So much of a difference is heard, and more than people who write them down differ by.
+const HEARD: f64 = 0.4;
+
+/// Of all that was found the one that fits what is playing. Another recording is sung at other moments, and so may be one that is
+/// a second longer. Of those that are as long, some were written down too early or too late: the others tell.
+/// `json`: answers with one song or with many.
+pub fn choose(json: &[&str], title: &str, duration: f64) -> Option<(bool, Lines)> {
+    let all: Vec<Value> = json.iter().filter_map(|j| serde_json::from_str(j).ok()).flat_map(|v| if let Value::Array(v) = v { v } else { vec![v] }).collect();
+    let mut found: Vec<(f64, bool, Lines)> = all
         .iter()
         .filter(|s| same(s["trackName"].as_str().unwrap_or_default(), title))
         .filter_map(|s| {
@@ -92,14 +118,54 @@ pub fn choose(json: &str, title: &str, duration: f64) -> Option<(bool, Lines)> {
             sung(s).filter(|_| off <= 6.0).map(|(words, l)| (off, words, l))
         })
         .collect();
-    // Among those that are as long, one that knows its words.
-    found.sort_by(|a, b| (a.0 > 2.0, !a.1).cmp(&(b.0 > 2.0, !b.1)).then(a.0.total_cmp(&b.0)));
-    found.into_iter().next().map(|f| (f.1, f.2))
+    let near = found.iter().map(|f| f.0).min_by(f64::total_cmp)? + 0.6;
+    let others = found.extract_if(.., |f| f.0 > near).collect::<Vec<_>>();
+    let off: Vec<f64> = found.iter().map(|f| middle(found.iter().filter_map(|o| Some(later(&f.2, &o.2)?.0)).collect()).unwrap_or(0.0)).collect();
+    // First one that knows its words, then the one most agree with.
+    let best = (0..found.len()).min_by(|&a, &b| {
+        let far = |i: usize| (off[i].abs() * 10.0).round();
+        (!found[a].1).cmp(&!found[b].1).then(far(a).total_cmp(&far(b))).then(found[a].0.total_cmp(&found[b].0))
+    })?;
+    let many = found.len() > 2;
+    let (_, words, mut lines) = found.swap_remove(best);
+    if many && off[best].abs() > HEARD {
+        shift(&mut lines, -off[best]);
+    }
+    // Another recording knows its words, and is the same but for how long it takes to begin.
+    let twin = |f: (f64, bool, Lines)| later(&f.2, &lines).filter(|l| l.1 <= 0.2).map(|l| (l.0, f.2));
+    if let Some((by, mut l)) = others.into_iter().filter(|f| !words && f.1).find_map(twin) {
+        shift(&mut l, -by);
+        return Some((true, l));
+    }
+    Some((words, lines))
+}
+fn shift(lines: &mut Lines, by: f64) {
+    let to = |t: &mut f64| *t = (*t + by).max(0.0);
+    for l in lines {
+        to(&mut l.start);
+        to(&mut l.end);
+        l.words.iter_mut().for_each(|w| {
+            to(&mut w.start);
+            to(&mut w.end);
+        });
+    }
+}
+/// Whether something was found that is as long as what is playing, and knows its words.
+pub fn fits(json: &str, title: &str, duration: f64) -> bool {
+    let v: Value = serde_json::from_str(json).unwrap_or_default();
+    let near = |s: &Value| same(s["trackName"].as_str().unwrap_or_default(), title) && s["duration"].as_f64().is_some_and(|d| (d - duration).abs() <= 1.0) && sung(s).is_some_and(|s| s.0);
+    v.as_array().is_some_and(|v| v.iter().any(near))
 }
 
-/// Lines with a moment for each word: what lrclib calls a lyricsfile. It is YAML, of which this reads what is used there.
-fn timed(text: &str) -> Lines {
+/// Without a word about its end, the last word of a line is sung for no longer than this, and any word before a pause.
+const LAST: f64 = 1.5;
+const LONG: f64 = 3.0;
+
+/// Lines with a moment for each word: what lrclib calls a lyricsfile. It is YAML, of which this reads what is used there. None if it
+/// does not know a single word.
+fn timed(text: &str) -> Option<Lines> {
     let mut out: Lines = vec![];
+    let mut whole: Vec<&str> = vec![];
     let (mut offset, mut inside) = (0.0, false);
     for l in text.lines() {
         let deep = l.len() - l.trim_start().len();
@@ -110,7 +176,10 @@ fn timed(text: &str) -> Lines {
         let Some((key, v)) = l.split_once(':') else { continue };
         match (key, out.last_mut()) {
             ("offset_ms", _) if !inside => offset = ms(v).unwrap_or(0.0),
-            ("text", _) if inside && item && deep == 0 => out.push(Line { start: -1.0, end: -1.0, words: vec![] }),
+            ("text", _) if inside && item && deep == 0 => {
+                out.push(Line { start: -1.0, end: -1.0, words: vec![] });
+                whole.push(v);
+            }
             ("text", Some(line)) if inside && item => line.words.push(Word { text: scalar(v), start: -1.0, end: -1.0 }),
             ("start_ms" | "end_ms", Some(line)) if inside => {
                 let Some(t) = ms(v) else { continue };
@@ -123,15 +192,31 @@ fn timed(text: &str) -> Lines {
             _ => {}
         }
     }
-    let known = |s: f64, e: f64| s >= 0.0 && e >= s;
-    out.retain_mut(|l| {
-        l.words.retain(|w| known(w.start, w.end) && !w.text.is_empty());
-        l.words.iter_mut().for_each(|w| (w.start, w.end) = ((w.start - offset).max(0.0), (w.end - offset).max(0.0)));
+    let mut sure = false;
+    for (l, text) in out.iter_mut().zip(whole) {
+        l.words.retain(|w| w.start >= 0.0 && !w.text.is_empty());
+        sure |= !l.words.is_empty();
+        if l.words.is_empty() && l.start >= 0.0 {
+            // A line in between that nobody took apart.
+            l.words = apart(&scalar(text), l.start, Some(l.end).filter(|e| *e > l.start)).0;
+        }
+        // Most files only say when a word begins. It goes on until the next one does.
+        for i in 0..l.words.len() {
+            let next = l.words.get(i + 1).map(|n| n.start);
+            let w = &mut l.words[i];
+            if w.end < w.start {
+                w.end = next.map_or(if l.end > w.start { l.end.min(w.start + LAST) } else { w.start + 0.5 }, |n| n.clamp(w.start, w.start + LONG));
+            }
+        }
         (l.start, l.end) = l.words.first().zip(l.words.last()).map_or((0.0, 0.0), |(a, b)| (a.start, b.end));
-        !l.text().is_empty()
-    });
+    }
+    if !sure {
+        return None;
+    }
+    out.retain(|l| !l.text().is_empty());
+    shift(&mut out, -offset);
     out.sort_by(|a, b| a.start.total_cmp(&b.start));
-    rests(out, |_| REST)
+    Some(rests(out, |_| REST))
 }
 /// A text in YAML: as it is, or in either kind of quotes.
 fn scalar(v: &str) -> String {
@@ -180,28 +265,25 @@ pub fn read(text: &str) -> Lines {
     let mut out: Lines = vec![];
     for (i, (start, text)) in raw.iter().enumerate() {
         let next = raw.get(i + 1);
-        let words = apart(text, *start, next.map(|n| n.0));
-        let Some(last) = words.last() else { continue };
+        let (words, end) = apart(text, *start, next.map(|n| n.0));
+        if words.is_empty() {
+            continue;
+        }
         // An empty line says when the one before it is over.
         sure.push(next.is_some_and(|n| n.1.trim().is_empty()) || text.contains('<'));
-        out.push(Line { start: *start, end: last.end, words });
+        out.push(Line { start: *start, end, words });
     }
     let mut out = rests(out, |i| if sure[i] { REST } else { MAYBE });
     // A positive offset means: earlier.
-    let shift = |t: &mut f64| *t = (*t - offset).max(0.0);
-    for l in &mut out {
-        shift(&mut l.start);
-        shift(&mut l.end);
-        l.words.iter_mut().for_each(|w| {
-            shift(&mut w.start);
-            shift(&mut w.end);
-        });
-    }
+    shift(&mut out, -offset);
     out
 }
-/// The words of a line. Some files tell their moments, `<00:12.30>like <00:12.60>this`; for the others it is a guess,
-/// longer for longer words.
-fn apart(text: &str, start: f64, next: Option<f64>) -> Vec<Word> {
+/// A line whose words have no moment of their own lights up as a whole, in this time.
+const WHOLE: f64 = 0.35;
+
+/// The words of a line, and when it ends. Some files tell their moments, `<00:12.30>like <00:12.60>this`. For the others only the
+/// end is guessed, later for longer lines: words that light up at made up moments look out of step.
+fn apart(text: &str, start: f64, next: Option<f64>) -> (Vec<Word>, f64) {
     let mut out: Vec<Word> = vec![];
     if text.contains('<') {
         let mut now = start;
@@ -221,20 +303,16 @@ fn apart(text: &str, start: f64, next: Option<f64>) -> Vec<Word> {
                 out.push(Word { text: words.into(), start: now, end: next.unwrap_or(now + 1.0).clamp(now, now + 1.0) });
             }
         }
-        return out;
+        let end = out.last().map_or(start, |w| w.end);
+        return (out, end);
     }
     let long = |w: &str| w.trim_end().chars().count() as f64 + 1.5;
     let words: Vec<&str> = text.split_inclusive(char::is_whitespace).filter(|w| !w.trim().is_empty()).collect();
     let all: f64 = words.iter().map(|w| long(w)).sum();
     let most = 0.6 + all * 0.105;
     let time = next.map_or(most, |n| (n - start).min(most));
-    let mut now = start;
-    for w in words {
-        let end = now + time * long(w) / all;
-        out.push(Word { text: w.into(), start: now, end });
-        now = end;
-    }
-    out
+    out.extend(words.into_iter().map(|w| Word { text: w.into(), start, end: start + time.min(WHOLE) }));
+    (out, start + time)
 }
 fn moment(tag: &str) -> Option<f64> {
     let (m, s) = tag.split_once(':')?;
@@ -284,11 +362,12 @@ mod tests {
         assert_eq!(read("[00:01.00]a\n[00:01.50]\n[00:05.00]b").len(), 2);
     }
     #[test]
-    fn words_without_a_moment_share_the_line() {
+    fn words_without_a_moment_light_up_together() {
         let l = &read("[00:01.00]one three\n[00:02.00]x")[0];
         assert_eq!((l.words[0].text.as_str(), l.words[1].text.as_str()), ("one ", "three"));
-        assert!(l.words[0].start == 1.0 && l.words[0].end == l.words[1].start && (l.end - 2.0).abs() < 1e-9);
-        assert!(l.words[1].end - l.words[1].start > l.words[0].end - l.words[0].start);
+        assert!(l.words.iter().all(|w| w.start == 1.0 && w.end == 1.0 + WHOLE) && (l.end - 2.0).abs() < 1e-9);
+        // A line that is over at once is not lit for longer.
+        assert!(read("[00:01.00]a\n[00:01.10]b")[0].words[0].end < 1.11);
         // A short line before a long pause is not stretched over it.
         assert!(read("[00:01.00]one\n[00:06.00]x")[0].end < 3.0);
         let l = &read("[00:01.00] <00:01.00> Like <00:01.40>this <00:02.10>\n[00:09.00]x")[0];
@@ -297,19 +376,62 @@ mod tests {
     #[test]
     fn a_lyricsfile_knows_every_word() {
         let y = "version: \"1.0\"\nmetadata:\n  title: 'text: x'\n  offset_ms: 0\nlines:\n- text: \"We're no \"\n  start_ms: 6000\n  end_ms: 7000\n  words:\n  - text: \"We're \"\n    start_ms: 6000\n    end_ms: 6400\n  - text: 'it''s '\n    start_ms: 6400\n    end_ms: 7000\n- text: plain: yes\n  start_ms: 12000\n  end_ms: 13000\n  words:\n  - text: \"\\\"plain:\\\" \"\n    start_ms: 12000\n    end_ms: 12500\n  - text: yes\n    start_ms: 12500\n    end_ms: 13000\n- text: no words\n  start_ms: 14000\n";
-        let l = timed(y);
-        assert_eq!(plain(&l), [(0.0, "".into()), (6.0, "We're it's".into()), (7.3, "".into()), (12.0, "\"plain:\" yes".into())]);
+        let l = timed(y).unwrap();
+        assert_eq!(plain(&l), [(0.0, "".into()), (6.0, "We're it's".into()), (7.3, "".into()), (12.0, "\"plain:\" yes".into()), (14.0, "no words".into())]);
         assert_eq!(l[1].words[1], Word { text: "it's ".into(), start: 6.4, end: 7.0 });
-        assert!(timed("").is_empty() && timed("nothing: here").is_empty());
+        assert!(timed("").is_none() && timed("nothing: here").is_none());
+    }
+    #[test]
+    fn a_word_goes_on_until_the_next_one() {
+        // As most of them are: words only begin, and a line may have none.
+        let y = "lines:\n- text: one two\n  start_ms: 1000\n  end_ms: 9000\n  words:\n  - text: 'one '\n    start_ms: 1000\n  - text: two\n    start_ms: 1800\n- text: as a whole\n  start_ms: 9000\n  end_ms: 11000\n- text: slow end\n  start_ms: 12000\n  words:\n  - text: 'slow '\n    start_ms: 12000\n  - text: end\n    start_ms: 19000\n";
+        let l: Lines = timed(y).unwrap().into_iter().filter(|l| !l.words.is_empty()).collect();
+        let t = |i: usize| l[i].words.iter().map(|w| (w.start, w.end)).collect::<Vec<_>>();
+        assert_eq!((t(0), l[0].end), (vec![(1.0, 1.8), (1.8, 1.8 + LAST)], 1.8 + LAST));
+        assert!(l[1].text() == "as a whole" && t(1).iter().all(|w| *w == (9.0, 9.0 + WHOLE)));
+        assert_eq!(t(2), [(12.0, 12.0 + LONG), (19.0, 19.5)]);
+        assert!(timed("lines:\n- text: only a line\n  start_ms: 1000\n  end_ms: 2000\n").is_none(), "the other kind of file says as much");
     }
     #[test]
     fn the_recording_that_is_as_long_is_taken() {
         let j = r#"[{"trackName":"Song (Live)","duration":300,"syncedLyrics":"[00:01.00]live"},{"trackName":"Song","duration":205,"syncedLyrics":"[00:01.00]near"},
           {"trackName":"Song","duration":200,"syncedLyrics":null},{"trackName":"Song","duration":201,"syncedLyrics":"[00:01.00]best"},{"trackName":"Other","duration":200,"syncedLyrics":"[00:01.00]other"},
           {"trackName":"Song","duration":202,"syncedLyrics":"[00:01.00]best","lyricsfile":"lines:\n- text: words\n  words:\n  - text: words\n    start_ms: 1000\n    end_ms: 2000\n"}]"#;
-        let c = |d: f64| choose(j, "Song", d).map(|(w, l)| (w, l[0].text()));
-        assert_eq!((c(200.4), c(299.0), c(208.5)), (Some((true, "words".into())), Some((false, "live".into())), Some((false, "near".into()))));
-        assert_eq!((c(100.0), choose("[]", "Song", 1.0), choose("no", "Song", 1.0)), (None, None, None));
-        assert!(one(r#"{"syncedLyrics":"[00:01.00]a"}"#).is_some_and(|l| !l.0) && one(r#"{"syncedLyrics":null}"#).is_none());
+        let c = |d: f64| choose(&[j], "Song", d).map(|(w, l)| (w, l[0].text()));
+        assert_eq!((c(200.4), c(299.0), c(208.5)), (Some((false, "best".into())), Some((false, "live".into())), Some((false, "near".into()))));
+        assert_eq!((c(100.0), choose(&["[]"], "Song", 1.0), choose(&["no"], "Song", 1.0)), (None, None, None));
+    }
+
+    /// A song of six lines that begins at `from`.
+    fn song(duration: f64, from: f64, words: bool) -> String {
+        let at = |i: usize| from + 5.0 * i as f64;
+        if words {
+            let l: String = (0..6).map(|i| format!("- text: line {}\n  words:\n  - text: line {}\n    start_ms: {}\n    end_ms: {}\n", i % 4, i % 4, (at(i) * 1000.0).round(), (at(i) * 1000.0 + 900.0).round())).collect();
+            return serde_json::json!({"trackName": "Song", "duration": duration, "lyricsfile": format!("lines:\n{l}")}).to_string();
+        }
+        let l: String = (0..6).map(|i| format!("[00:{:05.2}]line {}\n", at(i), i % 4)).collect();
+        serde_json::json!({"trackName": "Song", "duration": duration, "syncedLyrics": l}).to_string()
+    }
+    fn first(json: &[String], duration: f64) -> (bool, f64) {
+        let (w, l) = choose(&json.iter().map(String::as_str).collect::<Vec<_>>(), "Song", duration).unwrap();
+        (w, (l.iter().find(|l| !l.words.is_empty()).unwrap().start * 100.0).round() / 100.0)
+    }
+    #[test]
+    fn what_most_agree_on_is_taken() {
+        // The first one that is found was written down too late.
+        assert_eq!(first(&[song(200.0, 2.9, false), song(200.0, 2.0, false), song(200.0, 2.05, false), song(200.0, 1.7, false)], 200.0), (false, 2.0));
+        // A recording that is two seconds longer begins later. If it knows its words they are used all the same, where they belong.
+        assert_eq!(first(&[song(202.0, 3.0, true), song(200.0, 2.0, false), song(200.0, 2.0, false)], 200.3), (true, 2.0));
+        assert_eq!(first(&[song(202.0, 3.0, false), song(200.0, 2.0, false)], 200.3), (false, 2.0));
+        assert_eq!(first(&[song(202.0, 3.0, true), song(200.0, 2.0, true)], 200.3), (true, 2.0));
+        // One that knows its words is moved to where the others are, but not for a trifle.
+        assert_eq!(first(&[song(200.0, 3.0, true), song(200.0, 2.0, false), song(200.0, 2.0, false)], 200.0), (true, 2.0));
+        assert_eq!(first(&[song(200.0, 2.2, true), song(200.0, 2.0, false), song(200.0, 2.0, false)], 200.0), (true, 2.2));
+        // Two that do not agree: nobody tells who is right.
+        assert_eq!(first(&[song(200.0, 3.0, true), song(200.0, 2.0, false)], 200.0), (true, 3.0));
+        let l = read("[00:01.00]a\n[00:02.00]b");
+        assert_eq!(later(&l, &l), None);
+        let fit = |s: String, d: f64| fits(&format!("[{s}]"), "Song", d);
+        assert!(fit(song(200.0, 1.0, true), 200.9) && !fit(song(200.0, 1.0, false), 200.9) && !fit(song(200.0, 1.0, true), 203.0) && !fits("[]", "Song", 1.0));
     }
 }

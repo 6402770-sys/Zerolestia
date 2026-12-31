@@ -261,7 +261,7 @@ impl Body {
         let (away, top, bottom) = (self.away(), self.scroll, self.scroll + self.area.h);
         let v = self.song.as_mut().unwrap();
         v.look(top, bottom)?;
-        v.sing(s.at, s.now, s.playing, away, cx.motion.follow().map(|s| Spring::new(s.omega * 0.6, 1.0)))
+        v.sing(s.at, s.now, s.rate, away, cx.motion.follow().map(|s| Spring::new(s.omega * 0.6, 1.0)))
     }
     /// Go along with what is happening. Whoever scrolls away is left there until it goes on.
     fn follow(&mut self, cx: &Cx, w: &What, to: f32, jump: bool) -> Result<()> {
@@ -318,6 +318,7 @@ pub struct Page {
     root: ContainerVisual,
     above: ContainerVisual,
     chrome: Layer,
+    back: Option<(crate::ui::Back, Layer)>,
     size: Rect,
     body: Option<Body>,
     hover: Option<Frame>,
@@ -351,6 +352,7 @@ impl Page {
             root,
             above,
             chrome,
+            back: None,
             size: Rect::default(),
             body: None,
             hover: None,
@@ -518,6 +520,18 @@ impl Page {
                 if let Some(w) = self.wave.take() {
                     self.drop_part(&w.2.visual);
                 }
+            }
+        }
+        if self.back.as_ref().is_some_and(|b| b.1.stale()) || self.back.as_ref().map(|b| &b.0) != self.out.back.as_ref() {
+            if let Some(b) = self.back.take() {
+                self.drop_part(&b.1.visual);
+            }
+            if let Some(b) = self.out.back.clone() {
+                let (l, r) = (cx.gfx.layer()?, px(b.r, k));
+                l.paint(b.r.w, b.r.h, k, |p| b.paint(p, rect(0.0, 0.0, b.r.w, b.r.h)))?;
+                l.visual.SetOffset(Vector3 { X: r.x, Y: r.y, Z: 0.0 })?;
+                kids.InsertAtBottom(&l.visual)?;
+                self.back = Some((b, l));
             }
         }
         if self.halo.as_ref().map(|h| h.0) != self.out.halo {
@@ -1030,7 +1044,7 @@ impl Surface {
             let was = std::mem::replace(&mut self.page, next);
             was.leave(out)?;
             self.old.push((was, Instant::now() + out));
-        } else if sized || other || dirty & views::topics(what) != 0 && !(same && dirty & views::topics(what) == views::topic::STATS) {
+        } else if sized || other || dirty & views::topics(cx.st, what) != 0 && !(same && dirty & views::topics(cx.st, what) == views::topic::STATS) {
             self.page.paint(cx, &self.glass, what, r, false)?;
             self.glass.renew(Duration::from_millis(300))?;
         }

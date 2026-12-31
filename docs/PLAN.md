@@ -111,6 +111,8 @@ As in F4c: `fast` build with `--try`, counting cycles, with the real shell open 
 | At rest, F4c and F4d at once, first round of 20 s | F4c 0.053 %, F4d 0.049 % | 27.2 and 27.4 MB |
 | At rest, F4c and F4d at once, second round | F4c 0.046 %, F4d 0.052 % | 26.5 and 26.6 MB |
 | Lyrics word by word | 0.107-0.118 % | 41-47 MB |
+| Measured again on 2026-12-31, with a cover | 0.46 % | 47-48 MB |
+| The same, after the background got a layer of its own and the page was painted once a second | 0.116 % | 49 MB |
 | Start open, with results and a preview | | 58-66 MB |
 
 Opening and closing Start (with a search), the top panel and the right one 35 times in a row: 36.0 MB at the beginning and, after a pause of 20 s
@@ -150,7 +152,12 @@ The release build, installed, with a snippet active. In use: 36-41 MB and 0.05-0
 - **F5: KB, MB and GB go by 1000**, and KiB, MiB and GiB by 1024, as in ZeroStart.
 - **F4d: ideas were taken from Spicy Lyrics, not code** (it is AGPL-3.0). The sheet of lyrics is drawn once, and the compositor does the sweep,
   the blur and the scrolling ([verses.rs](../crates/compose/src/verses.rs)).
-- **The moment of each word** comes from the `lyricsfile` of lrclib or from an `.lrc` with marks per word. Without either, the verse is shared out by the length of each word.
+- **The moment of each word** comes from the `lyricsfile` of lrclib or from an `.lrc` with marks per word. Without either, the verse lights up as a whole (it used to be shared out by
+  the length of each word, which looked out of step).
+- **The clock of the compositor is not to be trusted** for anything that goes along with something else. Its animations were over 7.9 % sooner than told on a PC with a screen of 180 Hz: 8 s took 7.41 s.
+  [pace.rs](../crates/compose/src/pace.rs) measures it.
+- **What is large and does not change lies on a layer of its own** (`Out::back`). Painting is the work of the processor, and a page with a clock in it is painted again every second: the background of a song took 28 of its 30 ms.
+- **Of many versions of the same lyrics, the one most agree with is taken.** Out of nine well-known songs, in six the first one found was 0.2 to 0.6 s away from the one that is taken now.
 - **A colour picked by hand is used as it is**, only made lighter on dark glass if it could not be read. The one from the wallpaper still adapts.
 - **F4c: ideas were taken from yasbelestia, not code.** It is MIT and written in QML on YASB; here it is written in Rust.
 - **Wallpaper Engine** ([engine.rs](../crates/platform/src/engine.rs)) covers the Windows wallpaper with a window of its own. It is recognised by its title, which changes with the

@@ -4,7 +4,7 @@ Read this first. Updated at the end of every task.
 
 **Language:** everything in the repository is in English (files, commit messages, pictures, description), by the user's decision. The chat with the user is in Spanish.
 
-## State (2026-12-30)
+## State (2026-12-31)
 F0 to F5 are done and confirmed by the user. **F6 is under way**: the week of daily use is still to come. F7 (vertical bar) has not begun: wait until the user asks for it.
 
 F6, first stable version (the user decided: install it and start it with Windows, stop Smooth from starting, a public repository, an icon of its own, and **no** importing of settings from other programs):
@@ -18,6 +18,24 @@ F6, first stable version (the user decided: install it and start it with Windows
   With the release build: 36-41 MB and 0.05-0.10 % while the PC is in use, 0 % when it is not. To update it: `cargo build -p smooth-shell --release` and `target\install-real.ps1` from the user's terminal.
 - **Published** at https://github.com/6402770-sys/Zerolestia, branch `main`. Commits carry the `noreply` address of GitHub (set in this repository). No release to download yet.
 - Test: `target\install-test.ps1` installs, updates in place and uninstalls in a separate folder. **Not tested:** uninstalling the real copy (its questions, removing it from startup).
+
+**Lyrics were out of step** (reported by the user on 2026-12-31). Four causes, all fixed:
+- **The clock of the compositor.** On this PC every animation is over 7.9 % sooner than it is told to be, so the light got ahead of the voice within a line, by almost
+  half a second at the end of a long one. `compose/src/pace.rs` measures it (at the start, and with every line) and `verses.rs` makes up for it. See it with
+  `cargo run --release -p smooth-compose --example clock`.
+- **The position in the song.** Corrections of less than 1.5 s were thrown away. Now 0.05 s counts. `core/src/clock.rs` (with tests) also knows about pauses, about players that go on without a word
+  about where, and about the speed of playback.
+- **Which lyrics.** `choose` in `core/src/lyrics.rs` compares every version that lrclib has of the same length and takes the one that most agree with, moved if it is off by more than 0.4 s.
+  Word moments may come from a recording that differs only in how late it begins.
+- **The moment of each word.** Most files of lrclib only say when a word begins, and were taken for files without words. They are read now. Without any moments, the line lights up as a whole: guessed
+  moments looked out of step.
+- Also, the glow of a held word was there from the beginning of its line. Checked with photographs of the test copy (`target\verses.ps1 -Fast`, then `node target/sweep.js`): each word lights up within 0.05 s.
+
+**The Music tab used four times what it should** (2026-12-31): 0.46 % with the lyrics on show, now 0.12 %. Everything is painted by the processor (WARP), so what counts is how much is painted again:
+- The colours of the cover behind the song were painted again with every second, 28 ms of processor each time. They are now a layer of their own under the page, painted once (`ui::Back`, `Out::back`, `Page::back`
+  in `surface.rs`). The picture is the same, pixel by pixel.
+- The page was painted twice a second, once for the song and once for the load of the processor, which it does not show. `views::topics` now goes by tab, and only Overview and Performance ask for the load every second.
+- To look into such things: `target\verses.ps1 -Cost` (it lists the threads with `target\hot.ps1`). Many threads without a name that begin in `ntdll.dll` are WARP painting.
 
 F5, the five things the user chose:
 - **Snippets.** `;mail` in any program is replaced by its text (`{date}`, `{time}`, `{clipboard}`, `{enter}`); in Start, `!` lists them and Enter writes one

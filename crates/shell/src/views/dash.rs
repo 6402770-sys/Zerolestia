@@ -295,7 +295,7 @@ fn words(ui: &mut Ui, r: Rect) {
     let mut h = DefaultHasher::new();
     (key, t.can_seek).hash(&mut h);
     ui.out.still = Some(h.finish());
-    ui.out.song = Some(crate::ui::Song { sheet, at, now: t.now(), playing: t.playing, color: c.text });
+    ui.out.song = Some(crate::ui::Song { sheet, at, now: t.now(), rate: if t.playing { t.rate } else { 0.0 }, color: c.text });
 }
 /// Every line can be clicked, to go there. They are not painted here.
 pub fn body(ui: &mut Ui) {
@@ -318,11 +318,13 @@ fn haze(ui: &mut Ui, r: Rect) {
     if st.haze.borrow().as_ref().is_none_or(|h| h.0 != id) {
         *st.haze.borrow_mut() = cover.1.haze().map(|h| (id, h));
     }
-    if let Some((_, h)) = &*st.haze.borrow() {
-        ui.p.image(h, r, 20.0, 0.75);
-    }
     // Whatever the colours are, the words have to be read.
-    ui.p.fill(r, 20.0, ui.c.solid.alpha(if ui.c.dark { 0.5 } else { 0.62 }));
+    let veil = ui.c.solid.alpha(if ui.c.dark { 0.5 } else { 0.62 });
+    // Not painted here: the page is painted again every second, and this alone takes the processor 28 ms.
+    match &*st.haze.borrow() {
+        Some((_, h)) => ui.out.back = Some(crate::ui::Back { r, radius: 20.0, picture: h.clone(), opacity: 0.75, veil }),
+        None => ui.p.fill(r, 20.0, veil),
+    }
 }
 
 fn music(ui: &mut Ui, mut a: Rect) {

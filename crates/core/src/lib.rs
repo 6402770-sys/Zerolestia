@@ -3,6 +3,7 @@ pub mod agents;
 pub mod bubble;
 pub mod calc;
 pub mod class;
+pub mod clock;
 pub mod codes;
 pub mod config;
 pub mod date;

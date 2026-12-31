@@ -289,6 +289,10 @@ impl App {
             Act::Board(b) => {
                 self.st.board = b;
                 self.bring_mascot();
+                // Less often is enough for the others.
+                if matches!(b, Board::Day | Board::Load) && self.waiting(Tick::Stats) {
+                    self.after(Tick::Stats, 500);
+                }
                 self.dirty |= topic::VIEW;
             }
             Act::Paste(id) => self.paste(id),

@@ -179,8 +179,30 @@ pub struct Song {
     pub sheet: Rc<smooth_compose::verses::Sheet>,
     pub at: Option<usize>,
     pub now: f64,
-    pub playing: bool,
+    /// Seconds of the song in one second; none pass while it is paused.
+    pub rate: f64,
     pub color: Color,
+}
+
+/// Lies under everything else of a page and is painted only once: a picture made large, and a colour over it.
+#[derive(Clone)]
+pub struct Back {
+    pub r: Rect,
+    pub radius: f32,
+    pub picture: Rc<Bitmap>,
+    pub opacity: f32,
+    pub veil: Color,
+}
+impl Back {
+    pub fn paint(&self, p: &Painter, r: Rect) {
+        p.image(&self.picture, r, self.radius, self.opacity);
+        p.fill(r, self.radius, self.veil);
+    }
+}
+impl PartialEq for Back {
+    fn eq(&self, o: &Back) -> bool {
+        (self.r, self.radius, self.opacity, self.veil) == (o.r, o.radius, o.opacity, o.veil) && Rc::ptr_eq(&self.picture, &o.picture)
+    }
 }
 
 /// Everything a view declares besides what it paints.
@@ -197,6 +219,7 @@ pub struct Out {
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
     pub sprites: Vec<Sprite>,
+    pub back: Option<Back>,
     pub wave: Option<(Rect, Color)>,
     /// The marker is all of this colour, and not only a line around.
     pub marker: Option<Color>,

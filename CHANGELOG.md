@@ -8,7 +8,7 @@ The first version of Zerolestia, based on Smooth Desktop 1.0.5.
 - A top panel (Overview, Music, Performance and Weather) and a right one (notifications, quick settings, notes).
 - Start and a search for any file or folder on the PC, by category and with a preview.
 - Snippets, arranging windows, units in the calculator, every action with Ctrl+K, and walking through folders from Start.
-- Song lyrics word by word, own colours, and wallpapers of Wallpaper Engine.
+- Song lyrics word by word, in time with the music, own colours, and wallpapers of Wallpaper Engine.
 - It installs itself from the welcome. `runs.txt`, in the data folder, says when it opened, why it ended and what it used.
 - An icon of its own.
 

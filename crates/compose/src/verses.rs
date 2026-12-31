@@ -2,7 +2,7 @@
 //! The compositor is told a whole line at a time and runs it on its own: between two lines the
 //! program sleeps.
 use crate::gfx::{Gfx, Layer};
-use crate::glass::{fade, go, put, span, ui_color};
+use crate::glass::{fade, go, span, ui_color};
 use crate::painter::{Align, Bitmap, TextStyle};
 use smooth_motion::Spring;
 use smooth_shapes::color::Color;
@@ -71,7 +71,8 @@ struct Told {
     at: Option<usize>,
     now: f64,
     when: Instant,
-    playing: bool,
+    /// Seconds of the song in one second; none pass while it is paused.
+    rate: f64,
     clear: bool,
 }
 
@@ -121,8 +122,8 @@ impl Verses {
     /// Someone looks around in the song, or does not any more.
     pub fn clear(&mut self, on: bool, spring: Option<Spring>) -> Result<()> {
         let Some(t) = self.told.filter(|t| t.clear != on) else { return Ok(()) };
-        let now = t.now + if t.playing { t.when.elapsed().as_secs_f64() } else { 0.0 };
-        self.sing(t.at, now, t.playing, on, spring)
+        let now = t.now + t.when.elapsed().as_secs_f64() * t.rate;
+        self.sing(t.at, now, t.rate, on, spring)
     }
 
     /// Have what lies between `top` and `bottom`, and let the rest go.
@@ -224,11 +225,11 @@ impl Verses {
     }
 
     /// Line `at` is being sung, `now` seconds into the song. Nothing happens if that is known already.
-    pub fn sing(&mut self, at: Option<usize>, now: f64, playing: bool, clear: bool, spring: Option<Spring>) -> Result<()> {
+    pub fn sing(&mut self, at: Option<usize>, now: f64, rate: f64, clear: bool, spring: Option<Spring>) -> Result<()> {
         let was = self.told;
-        if let Some(t) = was.filter(|t| t.at == at && t.playing == playing) {
-            let expected = t.now + if playing { t.when.elapsed().as_secs_f64() } else { 0.0 };
-            if (expected - now).abs() < 0.2 {
+        if let Some(t) = was.filter(|t| t.at == at && t.rate == rate) {
+            let expected = t.now + t.when.elapsed().as_secs_f64() * rate;
+            if (expected - now).abs() < 0.05 {
                 if t.clear != clear {
                     self.told = Some(Told { clear, ..t });
                     for i in self.shown.keys() {
@@ -240,7 +241,7 @@ impl Verses {
                 return Ok(());
             }
         }
-        self.told = Some(Told { at, now, when: Instant::now(), playing, clear });
+        self.told = Some(Told { at, now, when: Instant::now(), rate, clear });
         let time = if was.is_some() && spring.is_some() { Duration::from_millis(420) } else { Duration::ZERO };
         let moved = was.is_none_or(|t| t.at != at || t.clear != clear);
         if let Some(old) = self.sung.take() {
@@ -258,8 +259,11 @@ impl Verses {
         if let Some(i) = at {
             self.have(i)?;
         }
+        if rate > 0.0 {
+            crate::pace::measure(&self.gfx.compositor)?;
+        }
         if let Some((i, s)) = at.and_then(|i| Some((i, self.shown.get(&i)?))) {
-            let sung = self.perform(&self.sheet.verses[i], s, now, playing, spring.is_some())?;
+            let sung = self.perform(&self.sheet.verses[i], s, now, rate, spring.is_some())?;
             fade(&s.sharp.visual, None, 0.0, Duration::ZERO, Duration::ZERO)?;
             s.line.Children()?.InsertAtTop(&sung.visual)?;
             self.sung = Some(sung);
@@ -268,7 +272,10 @@ impl Verses {
     }
 
     /// Set out all that happens to a line from now to its end.
-    fn perform(&self, v: &Verse, s: &Shown, now: f64, playing: bool, lively: bool) -> Result<Sung> {
+    fn perform(&self, v: &Verse, s: &Shown, now: f64, rate: f64, lively: bool) -> Result<Sung> {
+        let playing = rate > 0.0;
+        // How long that much of the song takes, by the clock of the compositor.
+        let lasts = |t: f64| secs(t / rate.max(0.1) * crate::pace::pace());
         let (c, k, size) = (&self.gfx.compositor, self.scale, self.sheet.size);
         let host = c.CreateContainerVisual()?;
         let kids = host.Children()?;
@@ -292,12 +299,12 @@ impl Verses {
             let long = (p.end - p.start).max(0.05);
             let done = ((now - p.start) / long).clamp(0.0, 1.0);
             g.SetOffset(v2(place(done), 0.0))?;
-            let wait = secs(p.start - now);
+            let wait = lasts(p.start - now);
             if playing && done < 1.0 {
                 let a = c.CreateVector2KeyFrameAnimation()?;
                 a.InsertKeyFrame(0.0, v2(place(done), 0.0))?;
                 a.InsertKeyFrameWithEasingFunction(1.0, v2(place(1.0), 0.0), &linear)?;
-                a.SetDuration(span(secs(p.end - now.max(p.start))))?;
+                a.SetDuration(span(lasts(p.end - now.max(p.start))))?;
                 a.SetDelayTime(span(wait))?;
                 g.StartAnimation(h!("Offset"), &a)?;
             }
@@ -316,7 +323,7 @@ impl Verses {
             }
             let held = !v.rest && long >= HELD;
             let (grow, lift) = if v.rest { (1.3, 0.0) } else if held { (1.05, 0.07) } else { (1.02, 0.04) };
-            let time = secs(long.max(0.22) + 0.35);
+            let time = lasts(long.max(0.22) + 0.35);
             for (name, base, top) in [(h!("Scale.X"), 1.0, grow), (h!("Scale.Y"), 1.0, grow), (h!("Offset.Y"), y, y - lift * size * k)] {
                 if base == top {
                     continue;
@@ -336,13 +343,14 @@ impl Verses {
                 })?;
                 let pad = (PAD * k).round();
                 glow.visual.SetOffset(v3(x - pad, y - pad))?;
-                put(&glow.visual, h!("Opacity"), 0.0)?;
                 let a = c.CreateScalarKeyFrameAnimation()?;
                 for (t, o) in [(0.0, 0.0), (0.45, 0.8), (0.7, 0.8), (1.0, 0.0)] {
                     a.InsertKeyFrame(t, o)?;
                 }
                 a.SetDuration(span(time))?;
                 a.SetDelayTime(span(wait))?;
+                // It would shine from the beginning of the line.
+                a.SetDelayBehavior(AnimationDelayBehavior::SetInitialValueBeforeDelay)?;
                 glow.visual.StartAnimation(h!("Opacity"), &a)?;
                 kids.InsertAtBottom(&glow.visual)?;
                 glows.push(glow);
